@@ -280,7 +280,7 @@ def test_dhcp_ntp_servers_parses_chrony_sources():
     from yocto_tests.test_profiles import dhcp_ntp_servers
 
     class FakeHost:
-        def run(self, command, timeout=60, check=True):
+        def run(self, command, timeout=60, check=True, input=None, secret=False):
             assert "/run/chrony-dhcp/*.sources" in command
             return "server 192.168.24.1 iburst\nserver 192.168.24.2 iburst\n\nEXIT=0"
 

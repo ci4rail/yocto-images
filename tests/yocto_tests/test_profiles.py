@@ -297,6 +297,29 @@ def test_sudo_with_password(station, profile):
     assert station.dut.run("id -un").strip() == "root"
 
 
+def test_root_locked(station, profile):
+    """root has no usable password: su, sulogin and any password login fail.
+
+    SSH and serial console logins of root are checked by test_ssh_only_key_users
+    and test_no_serial_console_login.
+    """
+    only(profile, "standalone")
+    field = station.dut.run("awk -F: '$1 == \"root\" {print $2}' /etc/shadow").strip()
+    assert field[:1] in ("!", "*"), "root's password is not locked"
+    former = station.cfg["target"].get("password")
+    if not former:
+        pytest.skip("The station has no root password to try with su")
+    access = key_users(profile)[0]
+    user = target_host(station, {**access, "sudo_password": None}, f"dut-{access['username']}-su")
+    # The password goes to stdin: it stays out of the command log.
+    out = user.run("su root -c 'id -un' 2>&1\nprintf '\\nEXIT=%s' $?", input=former + "\n", check=False)
+    out, code = out.rsplit("\nEXIT=", 1)
+    code = int(code)
+    assert code != 0 and "root" not in out.split(), f"su root with the former password succeeded: {out}"
+    # A refused password, not a missing terminal or a missing su, makes this check meaningful.
+    assert re.search(r"incorrect password|authentication failure", out, re.I), out
+
+
 def test_no_serial_console_login(station, profile):
     only(profile, "standalone")
     dut = station.dut

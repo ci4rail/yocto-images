@@ -115,7 +115,10 @@ user and passphrases in `os-customizations/standalone/etc/snmp/snmpd.conf` are
 examples. Adapt the LAN prefix in the nftables files per site.
 
 standalone allows SSH only as `moducop` or `ci4rail` with a key (no root, no
-passwords), gives both sudo with their password and disables serial console login.
+passwords), gives both sudo with their password, locks root and disables serial
+console login. The root lock stays in the state layer of `/etc` after standalone is
+removed, so before installing a profile without a root lock the harness copies root's
+shadow entry back from the image (`/run/rootfs-etc/shadow`).
 The profile's `ssh_access` names the test key (`config/profiles/standalone-moducop-test.key`,
 staging only) and the sudo password; `extra_ssh_users` does the same for `ci4rail`
 (`config/profiles/standalone-ci4rail-test.key`), which the tests check but the

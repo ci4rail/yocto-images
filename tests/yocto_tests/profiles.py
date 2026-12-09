@@ -136,6 +136,8 @@ def ensure_profile(station, profile, tmp_path):
     if profile.get("customer_container"):
         ensure_https_container(station, profile, tmp_path)
     dut = station.dut
+    if not locks_root(profile):
+        restore_root_password(dut)
     tool = artifact_tool(station.cfg)
     artifact = build_customization(tool, version, device_type(dut), tmp_path,
                                    station.cfg, etc=etc_dir(profile))
@@ -147,6 +149,29 @@ def ensure_profile(station, profile, tmp_path):
     finally:
         dut.run(f"rm -rf {quote(remote)}", check=False)
     return True
+
+
+ROOT_LOCK = "ci4rail/user-passwords/root"
+# The image's own /etc, below the os-customization overlay (os-customization-preinit).
+IMAGE_SHADOW = "/run/rootfs-etc/shadow"
+
+
+def locks_root(profile):
+    """The profile's payload locks root through ci4rail-user-passwords.service."""
+    return (etc_dir(profile) / ROOT_LOCK).is_file()
+
+
+def restore_root_password(dut):
+    """Give root its password from the image again.
+
+    chpasswd writes the root lock of a profile like standalone into the state
+    layer of /etc, where it stays after that customization is removed. Without
+    this the station could not log in as root once the next profile is installed.
+    """
+    dut.run(f"image=$(awk -F: '$1 == \"root\" {{print $2}}' {IMAGE_SHADOW}); "
+            "test -n \"$image\" && "
+            "current=$(awk -F: '$1 == \"root\" {print $2}' /etc/shadow) && "
+            "{ [ \"$image\" = \"$current\" ] || echo \"root:$image\" | chpasswd -e; }")
 
 
 NGINX_CONF = """server {

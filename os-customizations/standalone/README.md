@@ -14,6 +14,8 @@ USER customization installed through the core API or Mender
 - SSH only as `moducop` or `ci4rail` with a key (`etc/default/dropbear`: `-s` no
   password logins, `-w` no root login). Both may use `sudo` with their password.
 - No login on the serial console (drop-in for `serial-getty@.service`).
+- root is locked (`etc/ci4rail/user-passwords/root` holds `!`): the image's root
+  password no longer works, neither for `su` nor for `sulogin` (see Notes).
 - end0 gets its address by DHCP. While there is no DHCP lease for 30 s, it also uses
   the static fallback address `192.168.250.1/24`, and keeps requesting a lease. When
   a lease arrives, the fallback address is removed (see below).
@@ -31,6 +33,8 @@ factory customization provides the `ci4rail` files.
 | `etc/ci4rail/user-passwords/moducop` | crypt hash of `example-moducop-password` |
 | `etc/ssh/authorized_keys/ci4rail` | public key of the pytest suite's ci4rail test key |
 | `etc/ci4rail/user-passwords/ci4rail` | crypt hash of `example-ci4rail-password` |
+
+Keep `etc/ci4rail/user-passwords/root` (`!`, root locked) unchanged.
 | `etc/snmp/snmpd.conf` | SNMPv3 user `ci4rail-example` |
 | `etc/ci4rail/end0-fallback/end0-fallback.conf` | end0 fallback `192.168.250.1/24`, no gateway, 30 s |
 
@@ -54,9 +58,20 @@ does this in `tests/yocto_tests/customization.py`.
 - `chpasswd` writes full copies of `/etc/shadow` and `/etc/passwd` into the
   writable state layer of `/etc`. They hide the image's files, as they already do
   when any password is changed with `passwd`.
-- Kernel messages still go to the serial console. If boot fails into systemd's
-  emergency or rescue mode, `sulogin` still asks for the root password there. The
-  U-Boot console is not controlled by `/etc`.
+- The root lock is written into the state layer of `/etc` like any password
+  change, so it stays when this customization is replaced or removed. Only a
+  factory reset that wipes the state, or a customization that provides another
+  `etc/ci4rail/user-passwords/root`, gives root a password again. (The test suite
+  restores the image's root password before it installs another profile.)
+- Emergency and rescue mode: kernel messages still go to the serial console. If
+  boot fails into systemd's emergency or rescue mode, `sulogin` finds root locked
+  and gives no shell; systemd then tries to reach the default target again.
+  `SYSTEMD_SULOGIN_FORCE` is deliberately not set: it would open a root shell on
+  the serial console without a password. To recover a device that does not boot
+  into normal operation: after a failed CoreOS update, Mender rolls back to the
+  previous slot. Otherwise install a corrected customization through the core
+  API, if it is reachable, or reflash the device. The U-Boot console is not
+  controlled by `/etc`.
 
 ## end0: DHCP with static fallback
 

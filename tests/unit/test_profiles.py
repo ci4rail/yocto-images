@@ -173,6 +173,28 @@ def test_ensure_profile_deploys_when_other_customization_is_installed(tmp_path, 
     assert expected["version"] == profiles.payload_version(profile)
 
 
+@pytest.mark.parametrize("name, restores", [("default", True), ("internet-connected", True),
+                                             ("standalone", False)])
+def test_ensure_profile_restores_root_unless_the_profile_locks_it(tmp_path, monkeypatch, name, restores):
+    """chpasswd's root lock stays in the state layer of /etc when standalone is removed."""
+    profile = profiles.load_profile(name)
+    dut = FakeDut()
+    api = FakeAPI(None, {"name": "core-os-customization", "version": "profile-other-0"})
+    api.deploy = lambda endpoint, artifact, expected: dut.commands.append("DEPLOY")
+    monkeypatch.setattr(profiles, "CoreAPI", lambda station: api)
+    monkeypatch.setattr(profiles, "artifact_tool", lambda cfg: "mender-artifact")
+    monkeypatch.setattr(profiles, "build_customization", lambda *args, **kwargs: tmp_path / "c.mender")
+    monkeypatch.setattr(profiles, "ensure_https_container", lambda *args: None)
+    station = type("S", (), {"dut": dut, "cfg": {}})()
+    assert profiles.ensure_profile(station, profile, tmp_path) is True
+    restore = [i for i, c in enumerate(dut.commands)
+               if "/run/rootfs-etc/shadow" in c and "chpasswd -e" in c]
+    if restores:
+        assert len(restore) == 1 and restore[0] < dut.commands.index("DEPLOY"), dut.commands
+    else:
+        assert not restore, dut.commands
+
+
 def test_standalone_key_users_match_customization():
     import paramiko
     import subprocess
@@ -197,6 +219,11 @@ def test_standalone_key_users_match_customization():
     assert profiles.target_logins() == [access]
 
 
+def test_standalone_locks_root():
+    etc = profiles.etc_dir(profiles.load_profile("standalone"))
+    assert (etc / "ci4rail/user-passwords/root").read_text().strip() == "!"
+
+
 def test_standalone_payload_has_no_symlink_outside_etc():
     etc = profiles.etc_dir(profiles.load_profile("standalone"))
     for path in etc.rglob("*"):
@@ -218,6 +245,7 @@ def test_payload_modes(tmp_path, monkeypatch):
     assert members["etc/ci4rail/user-passwords/moducop"].mode == 0o600
     assert members["etc/sudoers.d/moducop"].mode == 0o440
     assert members["etc/ci4rail/user-passwords/ci4rail"].mode == 0o600
+    assert members["etc/ci4rail/user-passwords/root"].mode == 0o600
     assert members["etc/sudoers.d/ci4rail"].mode == 0o440
     assert members["etc/systemd/system/sysinit.target.wants/ci4rail-user-passwords.service"].issym()
     assert members["etc/NetworkManager/system-connections/end0.nmconnection"].mode == 0o600
@@ -252,7 +280,7 @@ def test_dhcp_ntp_servers_parses_chrony_sources():
     from yocto_tests.test_profiles import dhcp_ntp_servers
 
     class FakeHost:
-        def run(self, command, timeout=60, check=True):
+        def run(self, command, timeout=60, check=True, input=None, secret=False):
             assert "/run/chrony-dhcp/*.sources" in command
             return "server 192.168.24.1 iburst\nserver 192.168.24.2 iburst\n\nEXIT=0"
 

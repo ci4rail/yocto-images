@@ -108,27 +108,50 @@ def provision_factory(s):
     if all(sha256_file(keys / name) in dut.run(f"sha256sum /etc/ota/{name} 2>/dev/null", check=False)
            for name in names):
         return
+    install_factory(s, {"etc/ota/" + name: keys / name for name in names}, "test-ota-keys")
+    for name in names:
+        dut.run(f"test ! -L /etc/ota && test ! -L /etc/ota/{name} && "
+                f"cmp /data/os-customization/factory/etc/ota/{name} /etc/ota/{name}")
+
+
+def install_factory(s, files, version, remove=()):
+    """Install a factory layer that keeps the current one's files, then reboot.
+
+    files maps payload paths (e.g. "etc/ota/x.pem") to local files or bytes;
+    remove lists payload paths to drop from the current layer.
+    install-factory replaces the layer, so it is copied first.
+    """
+    dut = s.dut
     remote = "/data/yocto-ota-" + uuid.uuid4().hex
-    # install-factory replaces the layer: copy it first to retain existing files.
+    paths = list(files) + list(remove)
     dut.run(f"set -e\nmkdir -p {remote}/etc\n"
             f"if test -d /data/os-customization/factory; then "
             f"cp -a /data/os-customization/factory/. {remote}/; fi\n"
-            f"test ! -L {remote}/etc/ota\n"
-            f"mkdir -p {remote}/etc/ota\n"
-            f"rm -f {remote}/etc/ota/customer-artifact-pub.pem "
-            f"{remote}/etc/ota/customer-artifact-pub.pem.sig")
+            + "".join(f"test ! -L {quote(remote + '/' + str(Path(path).parent))}\n"
+                      f"mkdir -p {quote(remote + '/' + str(Path(path).parent))}\n"
+                      f"rm -f {quote(remote + '/' + path)}\n" for path in paths))
     try:
-        for name in names:
-            dut.put(keys / name, remote + "/etc/ota/" + name)
         with tempfile.TemporaryDirectory(prefix="yocto-ota-") as local:
+            for path, content in files.items():
+                if isinstance(content, bytes):
+                    source = Path(local) / uuid.uuid4().hex
+                    source.write_bytes(content)
+                    content = source
+                dut.put(content, remote + "/" + path)
             manifest = Path(local) / "manifest.json"
-            manifest.write_text(json.dumps({"format_version": 1, "version": "test-ota-keys"}))
+            manifest.write_text(json.dumps({"format_version": 1, "version": version}))
             dut.put(manifest, remote + "/ota-manifest.json")
+        # The new layer's manifest is ours only when there was no factory layer before.
         dut.run(f"set -e\ntest -f {remote}/manifest.json || "
                 f"cp {remote}/ota-manifest.json {remote}/manifest.json\n"
                 f"os-customization-set install-factory {quote(remote)}")
     finally:
         dut.run(f"rm -rf {quote(remote)}")
+    reboot(s, "Target did not reboot to activate the factory layer")
+
+
+def reboot(s, message="Target did not reboot"):
+    dut = s.dut
     boot = dut.run("cat /proc/sys/kernel/random/boot_id").strip()
     dut.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &")
     deadline = time.monotonic() + s.cfg.get("boot_timeout", 300)
@@ -139,9 +162,5 @@ def provision_factory(s):
         except (OSError, RuntimeError, TimeoutError, paramiko.SSHException):
             continue
         if current != boot:
-            break
-    else:
-        raise AssertionError("Target did not reboot to activate OTA factory provisioning")
-    for name in names:
-        dut.run(f"test ! -L /etc/ota && test ! -L /etc/ota/{name} && "
-                f"cmp /data/os-customization/factory/etc/ota/{name} /etc/ota/{name}")
+            return
+    raise AssertionError(message)

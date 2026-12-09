@@ -4,7 +4,7 @@ repos:
   # ci4rail
   src/meta-ci4rail-bsp:
     url: https://github.com/ci4rail/meta-ci4rail-bsp.git
-    commit: 2186301a3e0886ef536a60449cfa6c7c59d69901
+    commit: bad6ad976c4097280efb98b6a0aea4872c6c0b78
     branch: scarthgap-secure-boot-tdx-7.8.0
 
   # from tdx: https://git.toradex.com/cgit/toradex-manifest.git/tree/bsp/pinned-nxp.xml?h=7.8.0

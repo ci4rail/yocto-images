@@ -9,7 +9,8 @@ USER customization installed through the core API or Mender
 - avahi (mDNS) runs only on the io4edge links and publishes nothing
   (`etc/avahi/avahi-daemon.conf`). io4edge-cli and the core API need it to find the
   io4edge modules, e.g. for firmware updates.
-- No mender server connection, tailscale or snmptrapd.
+- No mender server connection (`etc/ci4rail/mender/connection.json` is `{}`, which
+  also switches off connection settings of the factory layer), tailscale or snmptrapd.
 - SSH only as `moducop` or `ci4rail` with a key (`etc/default/dropbear`: `-s` no
   password logins, `-w` no root login). Both may use `sudo` with their password.
 - No login on the serial console (drop-in for `serial-getty@.service`).

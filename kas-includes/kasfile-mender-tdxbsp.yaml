@@ -10,8 +10,6 @@ repos:
       meta-mender-toradex-nxp:
 
 env:
-  MENDER_SERVER_URL: "https://hosted.mender.io"
-  MENDER_TENANT_TOKEN: "DEFAULT_EMPTY_TENANT_TOKEN"
   IMAGE_NAME_SUFFIX: ""
   MENDER_ARTIFACT_NAME: "DEFAULT_EMPTY_ARTIFACT_NAME"
 

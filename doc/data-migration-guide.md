@@ -6,11 +6,9 @@
   - State which bundle customers should use (Non-Secure-Boot or secure-production).
   - CPU01plus has not been validated yet (see migration/README.md "Hardware validation").
   - Step 7 (Mender), verify on hardware:
-    - Does the 3.x payload ship /data/mender/mender.conf, and with which content?
     - Does a freshly migrated device have a factory layer (e.g. ci4rail user files)?
     - Does the device show up as a new pending auth set for the existing device
       (same MAC-based identity), or as a new device?
-    - Where did 2.x customers keep TenantToken (/data or /etc mender.conf)?
     - How do customers obtain the delegation signature (contact/process)?
 -->
 
@@ -261,29 +259,58 @@ ls -l /etc/ota/
 
 ### 7.3 Connect the device to your Mender server
 
-Enter your Mender connection settings in `/data/mender/mender.conf`. Only
-these settings are allowed there:
+The 3.x image contains no Mender server settings: the device connects to no
+Mender server until an os-customization provides the connection settings in
+`/etc/ci4rail/mender/connection.json`. Only these settings are allowed there:
 
+- `ServerURL` (for example `https://hosted.mender.io`) or `Servers`; one of them
+  is required
 - `TenantToken`
-- `ServerURL` or `Servers` (only needed if you do not use `https://hosted.mender.io`)
 - `UpdatePollIntervalSeconds`, `InventoryPollIntervalSeconds`,
   `RetryPollIntervalSeconds`
 
-Any other setting, for example an old `ArtifactVerifyKey`, makes the updater
-refuse all updates. So **do not copy the old `mender.conf` from your backup**;
-take only the values listed above from it. Example:
+Any other setting makes the device ignore the file and stay disconnected. So
+**do not copy the old `mender.conf` from your backup**; take only the values
+listed above from it. Example:
 
 ```json
 {
+  "ServerURL": "https://hosted.mender.io",
   "TenantToken": "<your tenant token>"
 }
 ```
 
-Then restart Mender:
+Add the file to the factory layer the same way as the key in 7.2, so that it
+also survives a factory reset. Save it as `connection.json` on the device,
+then, as root:
 
 ```sh
-systemctl restart mender-authd mender-updated
+mkdir -p /data/ota-setup
+cp -a /data/os-customization/factory/. /data/ota-setup/
+mkdir -p /data/ota-setup/etc/ci4rail/mender
+cp connection.json /data/ota-setup/etc/ci4rail/mender/connection.json
+chmod 0600 /data/ota-setup/etc/ci4rail/mender/connection.json
+
+os-customization-set install-factory /data/ota-setup
+rm -rf /data/ota-setup
+reboot
 ```
+
+After the reboot, the Mender services run and use your settings:
+
+```sh
+cat /data/mender/mender.conf
+systemctl is-active mender-authd mender-updated mender-connect
+```
+
+The device writes `/data/mender/mender.conf` from `connection.json` at every
+start; do not edit it directly. If the services are not active, the reason is
+in `journalctl -u mender-connection-settings`.
+
+An os-customization that you deploy later can bring its own
+`etc/ci4rail/mender/connection.json`; it then replaces the one of the factory
+layer. A `connection.json` that contains only `{}` disconnects the device from
+any Mender server.
 
 ### 7.4 Accept the device in Mender
 

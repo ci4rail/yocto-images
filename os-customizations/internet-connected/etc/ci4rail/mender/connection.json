@@ -1,0 +1,4 @@
+{
+    "ServerURL": "https://hosted.mender.io",
+    "TenantToken": "REPLACE-WITH-YOUR-TENANT-TOKEN"
+}

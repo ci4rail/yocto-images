@@ -90,8 +90,6 @@ on:
     secrets:
       docker_password:
         required: true
-      mender_tenant_token:
-        required: true
       mender_user_email:
         required: true
       mender_password:
@@ -115,7 +113,6 @@ permissions:
 env:
   BUILDER_IMAGE: ghcr.io/siemens/kas/kas:4.7
   MENDER_CLI_IMAGE: ci4rail/mender-cli:master-2021-03-08
-  MENDER_SERVER_URL: https://hosted.mender.io
   TESTSTATION_MQTT_URL: ${{ inputs.test_station }}
   IMAGE_DIR: ${{ inputs.machine }}-${{ inputs.image_type }}-image
 
@@ -197,7 +194,6 @@ jobs:
       - name: Build Yocto
         if: inputs.simulate_build == 'false'
         env:
-          MENDER_TENANT_TOKEN: ${{ secrets.mender_tenant_token }}
           IMAGE_NAME_SUFFIX: ${{ needs.calculate-version.outputs.name_suffix }}
           IMAGE_GIT_VERSION: ${{ needs.calculate-version.outputs.version }}
           MENDER_ARTIFACT_NAME: ${{ inputs.machine }}-${{ inputs.image_type }}-${{ needs.calculate-version.outputs.version }}${{ needs.calculate-version.outputs.name_suffix }}
@@ -245,7 +241,6 @@ jobs:
 
       - name: Build Secure Staging Yocto
         env:
-          MENDER_TENANT_TOKEN: ${{ secrets.mender_tenant_token }}
           IMAGE_NAME_SUFFIX: ${{ needs.calculate-version.outputs.name_suffix }}
           IMAGE_GIT_VERSION: ${{ needs.calculate-version.outputs.version }}
           MENDER_ARTIFACT_NAME: ${{ inputs.machine }}-${{ inputs.image_type }}-${{ needs.calculate-version.outputs.version }}${{ needs.calculate-version.outputs.name_suffix }}-secure-staging
@@ -275,7 +270,6 @@ jobs:
       # Runs after the upload above, so its TEZI tar and .mender stay out of the staging artifacts.
       - name: Build Secure Staging Yocto (CoreOS update smoke version)
         env:
-          MENDER_TENANT_TOKEN: ${{ secrets.mender_tenant_token }}
           # Like tests/scripts/build-core-api-smoke-image.sh: no name suffix, artifact name
           # <image dir>-<version>, so the artifact version matches the /etc/issue version the API reports.
           IMAGE_NAME_SUFFIX: ""
@@ -501,7 +495,6 @@ jobs:
       - name: Build Secure Production Yocto
         if: inputs.simulate_build == 'false'
         env:
-          MENDER_TENANT_TOKEN: ${{ secrets.mender_tenant_token }}
           IMAGE_NAME_SUFFIX: ${{ needs.calculate-version.outputs.name_suffix }}
           IMAGE_GIT_VERSION: ${{ needs.calculate-version.outputs.version }}
           MENDER_ARTIFACT_NAME: ${{ inputs.machine }}-${{ inputs.image_type }}-${{ needs.calculate-version.outputs.version }}${{ needs.calculate-version.outputs.name_suffix }}-secure-production

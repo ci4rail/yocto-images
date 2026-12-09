@@ -87,6 +87,10 @@ See [Makefile](Makefile) for further build targets and instructions.
 
 ## Install Images
 
+The images contain no Mender server URL or tenant token. A device connects to a
+Mender server only through an os-customization that provides
+`/etc/ci4rail/mender/connection.json` (see [os-customizations/README.md](os-customizations/README.md)).
+
 Download [Mender CLI](https://docs.mender.io/downloads#mender-cli) and install it to `/usr/local/bin`.
 ```bash
 mv mender-cli /usr/local/bin

@@ -1,4 +1,5 @@
 """Host-only checks of customer profiles: baselines, payloads and versioning."""
+import json
 from pathlib import Path
 import shutil
 import tarfile
@@ -80,8 +81,8 @@ def test_standalone_has_no_dns_driven_clients():
     chrony = [l for l in (etc / "chrony.conf").read_text().splitlines() if l and not l.startswith("#")]
     assert not [l for l in chrony if l.split()[0] in ("server", "pool", "peer")], "NTP servers must not be names"
     assert "sourcedir /run/chrony-dhcp" in chrony
-    for unit in ("mender-updated", "mender-authd", "mender-connect"):
-        assert (etc / f"systemd/system/{unit}.service.d/10-disable.conf").is_file()
+    # {} switches off Mender connection settings, also those of the factory layer.
+    assert json.loads((etc / "ci4rail/mender/connection.json").read_text()) == {}
 
 
 def test_stand_in_container_only_answers_on_root():

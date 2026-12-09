@@ -4,6 +4,7 @@ Run with --profile <name>; every test skips without it. The security suite
 (test_security.py) then checks the profile's baseline from the outside.
 """
 import ipaddress
+import json
 import re
 import time
 
@@ -12,7 +13,8 @@ import pytest
 
 from .core_api import CoreAPI
 from .customization import ENDPOINT, NAME
-from .profiles import https_ok, key_users, payload_version
+from .ota import install_factory
+from .profiles import CUSTOMIZATION_DIR, https_ok, key_users, payload_version
 from .setup import power_cycle
 from .station import LOGIN_KEYS, Host, quote
 
@@ -49,6 +51,59 @@ def test_services(station, profile):
         assert dut.run(f"systemctl is-active {quote(name)}", check=False).strip() == "active", name
     for name in profile.get("services_inactive", []):
         assert dut.run(f"systemctl is-active {quote(name)}", check=False).strip() != "active", name
+
+
+CONNECTION = "etc/ci4rail/mender/connection.json"
+FACTORY_CONNECTION = "/data/os-customization/factory/" + CONNECTION
+MENDER_DAEMONS = ("mender-authd", "mender-updated", "mender-connect")
+
+
+def mender_connection(dut):
+    """The generated fallback config and the active state of each Mender daemon."""
+    dut.run("systemctl is-active --quiet mender-connection-settings.service")
+    config = json.loads(dut.run("cat /data/mender/mender.conf"))
+    states = {name: dut.run(f"systemctl is-active {name}", check=False).strip()
+              for name in MENDER_DAEMONS}
+    return config, states
+
+
+def test_mender_connection_settings(station, profile):
+    """Only an os-customization's connection settings connect the device to a Mender server."""
+    only(profile, "internet-connected", "standalone", "default")
+    dut = station.dut
+    payload = CUSTOMIZATION_DIR / profile["customization"] / CONNECTION
+    if payload.is_file():
+        expected = json.loads(payload.read_text())
+    else:
+        factory = dut.run(f"cat {FACTORY_CONNECTION} 2>/dev/null", check=False)
+        expected = json.loads(factory) if factory.strip() else {}
+    config, states = mender_connection(dut)
+    assert config == expected
+    if expected:
+        # The daemons may still be starting (and failing to authenticate with a dummy token).
+        assert wait_for(lambda: all(dut.run(f"systemctl is-active {name}", check=False).strip()
+                                    == "active" for name in MENDER_DAEMONS), 60), states
+    else:
+        assert all(state != "active" for state in states.values()), states
+
+
+def test_user_customization_overrides_factory_connection(station, profile):
+    """The standalone {} switches off connection settings that the factory layer provides."""
+    only(profile, "standalone")
+    dut = station.dut
+    if dut.run(f"test -e {FACTORY_CONNECTION} && echo yes", check=False).strip():
+        pytest.skip("The factory layer already has connection settings; not touching them")
+    dummy = {"ServerURL": "https://hosted.mender.io", "TenantToken": "dummy-factory-token"}
+    try:
+        install_factory(station, {CONNECTION: json.dumps(dummy).encode()}, "test-mender-connection")
+        assert json.loads(dut.run(f"cat {FACTORY_CONNECTION}")) == dummy
+        assert json.loads(dut.run(f"cat /{CONNECTION}")) == {}
+        config, states = mender_connection(dut)
+        assert config == {}
+        assert all(state != "active" for state in states.values()), states
+    finally:
+        install_factory(station, {}, "test-mender-connection", remove=[CONNECTION])
+    dut.run(f"test ! -e {FACTORY_CONNECTION}")
 
 
 def test_firewall(station, profile):
@@ -270,6 +325,7 @@ def test_default_has_no_leftovers(station, profile):
         dut.run(f"test ! -e /etc/sudoers.d/{user} && test ! -e /etc/ssh/authorized_keys/{user}"
                 f" && test ! -e /etc/ci4rail/user-passwords/{user}")
     dut.run("test ! -e /etc/systemd/system/serial-getty@.service.d/10-disable.conf")
+    dut.run("test ! -e /etc/ci4rail/mender/connection.json")
     dut.run("grep -qx 'DROPBEAR_EXTRA_ARGS=\"\"' /etc/default/dropbear")
 
 

@@ -60,6 +60,14 @@ This is a fragment; retain the other generated configuration fields.
 `/data/mender/mender.conf` must exist and must not contain either verification
 setting. `/var/lib/mender` must resolve to `/data/mender`.
 
+The image builds `/data/mender/mender.conf` empty (`{}`): it holds only the
+Mender connection settings. `mender-connection-settings.service` rewrites it at
+every boot from `/etc/ci4rail/mender/connection.json`, which an os-customization
+provides, and writes `{}` when that file is missing or invalid (see
+`docs/adr/0001-mender-connection-settings-via-os-customization.md` and
+`os-customizations/README.md`). Neither file of the image contains a server URL,
+tenant token or poll interval.
+
 All configuration fields must match their build-time values, except these
 operational fields, which may be changed, added, or removed in either file:
 
@@ -80,7 +88,8 @@ from `/data/ci4rail/ota` to `/etc/ota` and update the overlaid `ArtifactVerifyKe
 path before starting the new updater. There is no fallback to the old location.
 
 Persistent Mender configuration is excluded from factory reset in protected
-builds. Include the customer key and signature in the os-customization **factory**
+builds; the connection settings in it are rewritten from the os-customization
+layers at the next boot. Include the customer key and signature in the os-customization **factory**
 layer to restore them after a reset. Keys supplied only by an active customization
 or writable `/etc` state may be removed by a factory reset; updates then fail
 closed until the key pair is provisioned again.

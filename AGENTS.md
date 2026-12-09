@@ -12,3 +12,8 @@ OTA updates are supported using mender. mender is used for
 * rootfs A/B updates
 * docker compose application updates
 * os-customization updates
+
+The image contains no Mender connection settings (server URL, tenant token,
+poll intervals): an os-customization provides them in
+`/etc/ci4rail/mender/connection.json` (see `GLOSSARY.md`, `docs/adr/` and
+`os-customizations/README.md`).

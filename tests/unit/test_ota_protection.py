@@ -178,3 +178,28 @@ def test_artifact_signing(tmp_path, signer):
                                  str(KEYS / (verifier_key + "-pub.pem")), str(artifact)],
                                 capture_output=True)
         assert (result.returncode == 0) == (signer == verifier_key)
+
+
+SETTINGS = (ROOT / "cpu01-standard-image/src/meta-ci4rail-bsp/recipes-mender/"
+            "mender-connection-settings/files/mender-connection-settings")
+
+
+@pytest.mark.parametrize("settings", [None, {}, {"ServerURL": "https://hosted.mender.io",
+                                                 "TenantToken": "token",
+                                                 "UpdatePollIntervalSeconds": 1800}])
+def test_generated_fallback_passes_policy(verifier, device, settings):
+    """The image's fallback policy is {}: whatever mender-connection-settings writes is valid."""
+    policy = device / "usr/share/ci4rail/ota/policy.json"
+    policy.write_text(json.dumps({**json.loads(policy.read_text()), "fallback": {}}))
+    source = device / "etc/ci4rail/mender/connection.json"
+    if settings is not None:
+        source.parent.mkdir(parents=True)
+        source.write_text(json.dumps(settings))
+    (device / "data/mender/mender.conf").unlink()
+    result = subprocess.run(["python3", "-I", str(SETTINGS), "--source", str(source),
+                             "--target", str(device / "data/mender/mender.conf"),
+                             "--flag", str(device / "run/enabled")],
+                            text=True, capture_output=True)
+    assert result.returncode == 0, result.stderr
+    result = run(verifier, device)
+    assert result.returncode == 0, result.stderr

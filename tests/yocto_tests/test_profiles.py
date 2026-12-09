@@ -30,9 +30,10 @@ def only(profile, *names):
         pytest.skip(f"Only for profile {', '.join(names)}")
 
 
-def status(host, command, timeout=60):
+def status(host, command, timeout=60, input=None, secret=False):
     """Run a command, returning (combined output, exit status)."""
-    out = host.run(f"{command} 2>&1\nprintf '\\nEXIT=%s' $?", timeout=timeout, check=False)
+    out = host.run(f"{command} 2>&1\nprintf '\\nEXIT=%s' $?", timeout=timeout, check=False,
+                   input=input, secret=secret)
     log, code = out.rsplit("\nEXIT=", 1)
     return log, int(code)
 
@@ -298,23 +299,21 @@ def test_sudo_with_password(station, profile):
 
 
 def test_root_locked(station, profile):
-    """root has no usable password: su, sulogin and any password login fail.
+    """root's password is locked, so su with the former password fails.
 
-    SSH and serial console logins of root are checked by test_ssh_only_key_users
-    and test_no_serial_console_login.
+    The lock also makes sulogin refuse a shell (not exercised here). SSH and
+    serial console logins of root are checked by test_ssh_only_key_users and
+    test_no_serial_console_login.
     """
     only(profile, "standalone")
     field = station.dut.run("awk -F: '$1 == \"root\" {print $2}' /etc/shadow").strip()
     assert field[:1] in ("!", "*"), "root's password is not locked"
-    former = station.cfg["target"].get("password")
-    if not former:
+    root_password = station.cfg["target"].get("password")
+    if not root_password:
         pytest.skip("The station has no root password to try with su")
     access = key_users(profile)[0]
     user = target_host(station, {**access, "sudo_password": None}, f"dut-{access['username']}-su")
-    # The password goes to stdin: it stays out of the command log.
-    out = user.run("su root -c 'id -un' 2>&1\nprintf '\\nEXIT=%s' $?", input=former + "\n", check=False)
-    out, code = out.rsplit("\nEXIT=", 1)
-    code = int(code)
+    out, code = status(user, "su root -c 'id -un'", input=root_password + "\n", secret=True)
     assert code != 0 and "root" not in out.split(), f"su root with the former password succeeded: {out}"
     # A refused password, not a missing terminal or a missing su, makes this check meaningful.
     assert re.search(r"incorrect password|authentication failure", out, re.I), out

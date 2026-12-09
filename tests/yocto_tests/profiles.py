@@ -23,6 +23,10 @@ PROFILE_DIR = Path(__file__).resolve().parents[1] / "config/profiles"
 _repo = Path(__file__).resolve().parents[2] / "os-customizations"
 # The pytest package ships the payloads next to the tests.
 CUSTOMIZATION_DIR = _repo if _repo.is_dir() else Path(__file__).resolve().parents[1] / "os-customizations"
+# A payload file with "!" here locks root (ci4rail-user-passwords.service).
+ROOT_PASSWORD_FILE = "ci4rail/user-passwords/root"
+# The image's own /etc, below the os-customization overlay (os-customization-preinit).
+IMAGE_SHADOW = "/run/rootfs-etc/shadow"
 
 
 def profile_names():
@@ -151,14 +155,9 @@ def ensure_profile(station, profile, tmp_path):
     return True
 
 
-ROOT_LOCK = "ci4rail/user-passwords/root"
-# The image's own /etc, below the os-customization overlay (os-customization-preinit).
-IMAGE_SHADOW = "/run/rootfs-etc/shadow"
-
-
 def locks_root(profile):
     """The profile's payload locks root through ci4rail-user-passwords.service."""
-    return (etc_dir(profile) / ROOT_LOCK).is_file()
+    return (etc_dir(profile) / ROOT_PASSWORD_FILE).is_file()
 
 
 def restore_root_password(dut):

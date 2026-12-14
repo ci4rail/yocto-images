@@ -32,3 +32,9 @@ security_baseline:
     tcp_connect_timeout_seconds: 2
     udp_payload_bytes: 1200
   max_cvss: 0.0
+  # Effective systemd manager watchdog (`systemctl show`), Core OS policy that
+  # an os-customization cannot override (ADR 0002, #159).
+  systemd_watchdog:
+    RuntimeWatchdogUSec: 30000000
+    RebootWatchdogUSec: 120000000
+    WatchdogDevice: /dev/watchdog0

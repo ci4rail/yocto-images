@@ -89,3 +89,24 @@ def test_protocol_abuse(station, baseline):
                                                           cfg["udp_payload_bytes"]), timeout=120)
     assert scan(station) == before
     station.security(f"nc -z -w {int(cfg['tcp_connect_timeout_seconds'])} {host} 22", timeout=30)
+
+
+def manager_property(station, name):
+    output = station.dut.run("busctl get-property org.freedesktop.systemd1 /org/freedesktop/systemd1 "
+                             f"org.freedesktop.systemd1.Manager {quote(name)}")
+    kind, value = output.strip().split(" ", 1)
+    return int(value) if kind == "t" else value.strip('"')
+
+
+def test_systemd_watchdog(station, baseline):
+    """systemd services the Hardware watchdog with the Core OS timeouts, whatever the profile ships."""
+    expected = baseline["systemd_watchdog"]
+    assert {name: manager_property(station, name) for name in expected} == expected
+
+
+def test_systemd_manager_dropins_not_customizable(station):
+    """/etc/systemd/system.conf.d is an empty read-only mount, so no os-customization drop-in applies."""
+    dut = station.dut
+    assert dut.run("ls -A /etc/systemd/system.conf.d").strip() == ""
+    assert dut.run("touch /etc/systemd/system.conf.d/probe 2>/dev/null && echo writable || echo read-only",
+                   check=False).strip() == "read-only"

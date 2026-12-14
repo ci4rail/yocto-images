@@ -147,6 +147,9 @@ FAKE_TOOL = """#!{python}
 import json, os, sys, time
 fake = json.load(open({config!r}))
 tool = os.path.basename(sys.argv[0])
+if "log" in fake:
+    with open(fake["log"], "a") as log:
+        log.write(json.dumps(sys.argv) + "\\n")
 if tool == "systemctl":
     time.sleep(fake.get("systemctl_sleep", 0))
     unit = sys.argv[-1]
@@ -166,11 +169,14 @@ ACTIVE = {"ActiveState": "active", "SubState": "running", "MainPID": "0", "Condi
 
 @pytest.fixture
 def tools(tmp_path, monkeypatch):
-    """Fake systemctl/docker/ctr/busctl first in PATH. Returns the dict that drives them (save() after changes)."""
+    """Fake systemctl/docker/ctr/busctl/curl first in PATH. Returns the dict that drives them (save() after changes).
+
+    Every call is logged to fake["log"] as its argv.
+    """
     config = tmp_path / "fake.json"
-    fake = {"units": {service: dict(ACTIVE) for service in SERVICES}, "tools": {}}
+    fake = {"units": {service: dict(ACTIVE) for service in SERVICES}, "tools": {}, "log": str(tmp_path / "calls")}
     (tmp_path / "bin").mkdir()
-    for tool in ("systemctl", "docker", "ctr", "busctl"):
+    for tool in ("systemctl", "docker", "ctr", "busctl", "curl"):
         path = tmp_path / "bin" / tool
         path.write_text(FAKE_TOOL.format(python=sys.executable, config=str(config)))
         path.chmod(0o755)
@@ -260,6 +266,37 @@ def test_a_stopped_mender_updated_fails(tools):
         result = probes.probe("mender-updated.service")
     assert not result.healthy
     assert "stopped" in result.detail
+
+
+def calls(tools, tool):
+    log = Path(tools["log"])
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+CORE_API = "moducop-core-api-server.service"
+
+
+def test_the_core_api_server_probe_asks_its_update_manager(tools):
+    """GET software/core-os is answered by the server's update manager, which also answers during an update."""
+    assert probes.probe(CORE_API).healthy
+    curl = [argv for argv in calls(tools, "curl") if os.path.basename(argv[0]) == "curl"]
+    assert len(curl) == 1
+    argv = curl[0]
+    assert argv[-1] == "http://127.0.0.1:8090/api/v1/software/core-os"
+    assert "--fail" in argv and argv[argv.index("--max-time") + 1] == "20"
+
+
+@pytest.mark.parametrize("exit_status, stderr, expected", [
+    (7, "curl: (7) Failed to connect to 127.0.0.1 port 8090 after 0 ms: Couldn't connect to server\n",
+     "Couldn't connect to server"),
+    (22, "curl: (22) The requested URL returned error: 500\n", "returned error: 500"),
+])
+def test_a_core_api_server_that_does_not_answer_fails(tools, exit_status, stderr, expected):
+    tools["tools"]["curl"] = {"exit": exit_status, "stderr": stderr}
+    tools.save()
+    result = probes.probe(CORE_API)
+    assert not result.healthy
+    assert expected in result.detail
 
 
 def test_the_hard_timeout_covers_the_whole_probe(tools):

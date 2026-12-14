@@ -80,6 +80,7 @@ security_baseline:
       - docker.service
       - mender-authd.service
       - mender-updated.service
+      - moducop-core-api-server.service
     critical_service_units:
       Restart: always
       RestartPreventExitStatus: ""

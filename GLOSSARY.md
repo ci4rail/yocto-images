@@ -37,7 +37,7 @@ Why the device last restarted: `power-on` (power cycle or brown-out), `reboot` (
 _Avoid_: boot reason, crash reason
 
 **Critical service**:
-A **Core OS** service the device cannot do its job without (OTA, the container runtime, networking). If it hangs or keeps failing, the device resets instead of running on without it.
+A **Core OS** service the device cannot do its job without (OTA, the container runtime, networking, the core API server). If it hangs or keeps failing, the device resets instead of running on without it.
 _Avoid_: essential service, system service (too broad)
 
 **Health monitor**:

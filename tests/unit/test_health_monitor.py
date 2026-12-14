@@ -12,6 +12,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = ROOT / "cpu01-standard-image/src/meta-ci4rail-bsp/recipes-core/health-monitor/files"
@@ -28,8 +29,9 @@ def load(name):
 escalation = load("health_escalation")
 ProbeResult = escalation.ProbeResult
 
-SERVICES = ["systemd-networkd.service", "containerd.service", "docker.service",
-            "mender-authd.service", "mender-updated.service"]
+# The Critical services as the security baseline expects them on the device.
+SERVICES = yaml.safe_load((ROOT / "tests/config/security_baseline.yaml").read_text())[
+    "security_baseline"]["watchdog"]["critical_services"]
 GRACE = 300
 INTERVAL = 60
 
@@ -187,6 +189,7 @@ probes = load("health_probes")
 
 def test_the_monitor_probes_exactly_the_critical_services_containerd_before_docker():
     assert sorted(probes.CRITICAL_SERVICES) == sorted(SERVICES)
+    assert sorted(probes.DAEMONS) == sorted(SERVICES)
     assert probes.CRITICAL_SERVICES.index("containerd.service") < probes.CRITICAL_SERVICES.index("docker.service")
 
 
@@ -310,44 +313,80 @@ def test_status_is_unhealthy_before_the_first_round(tmp_path):
         assert result.stdout.count("\n") == 1
 
 
-def test_escalation_writes_the_breadcrumb_before_it_reboots(tmp_path, monkeypatch):
+RESET_REASON = FILES.parent.parent / "reset-reason/files/ci4rail-reset-reason"
+
+
+@pytest.fixture
+def breadcrumbs(tmp_path):
+    """The reset-reason state directory, and a stand-in for the reset-reason command that writes into it."""
+    state = tmp_path / "data/ci4rail/reset-reason"
+    command = tmp_path / "ci4rail-reset-reason"
+    command.write_text(f"""#!/bin/sh
+[ "$1" = mark-critical-service ] || exit 2
+shift
+exec {sys.executable} -I {RESET_REASON} mark-critical-service --state-dir {state} "$@"
+""")
+    command.chmod(0o755)
+    return state, command
+
+
+def test_escalation_names_the_service_for_the_reset_reason_before_it_reboots(tmp_path, monkeypatch, breadcrumbs):
+    state, command = breadcrumbs
     reboot = tmp_path / "reboot"
     reboot.write_text("#!/bin/sh\ncp \"$BREADCRUMB\" \"$BREADCRUMB.seen-by-reboot\"\n")
     reboot.chmod(0o755)
-    breadcrumbs = tmp_path / "data/ci4rail/reset-reason"
-    monkeypatch.setenv("BREADCRUMB", str(breadcrumbs / "critical-service"))
-    monitor.escalate("docker.service", "docker.service: no answer within 20 s",
-                     breadcrumb_dir=breadcrumbs, reboot=[str(reboot)])
-    assert (breadcrumbs / "critical-service").read_text() == "docker.service\n"
-    assert (breadcrumbs / "critical-service.seen-by-reboot").read_text() == "docker.service\n"
+    monkeypatch.setenv("BREADCRUMB", str(state / "critical-service"))
+    assert monitor.escalate("docker.service", "docker.service: no answer within 20 s",
+                            reset_reason=str(command), reboot=[str(reboot)])
+    assert (state / "critical-service").read_text() == "docker.service\n"
+    assert (state / "critical-service.seen-by-reboot").read_text() == "docker.service\n"
 
 
-def stopped(breadcrumbs, service_result):
+def test_escalation_fails_when_systemctl_reboot_does_not_return(tmp_path, monkeypatch, breadcrumbs):
+    """The monitor then exits with an error and FailureAction=reboot takes over."""
+    monkeypatch.setattr(monitor, "PROBE_TIMEOUT_S", 0.5)
+    hang = tmp_path / "hang"
+    hang.write_text("#!/bin/sh\nexec sleep 30\n")
+    hang.chmod(0o755)
+    assert monitor.escalate("docker.service", "why", reset_reason=str(breadcrumbs[1]), reboot=[str(hang)]) is False
+
+
+def stopped(command, service_result):
     """The monitor's ExecStopPost: systemd passes the outcome in $SERVICE_RESULT."""
     return subprocess.run(
-        [sys.executable, "-B", str(FILES / "health_monitor.py"), "--stopped", "--breadcrumb-dir", str(breadcrumbs)],
+        [sys.executable, "-B", str(FILES / "health_monitor.py"), "--stopped", "--reset-reason", str(command)],
         env={**os.environ, "SERVICE_RESULT": service_result}, text=True, capture_output=True, timeout=10)
 
 
 @pytest.mark.parametrize("service_result", ["watchdog", "exit-code", "signal", "core-dump"])
-def test_a_failed_monitor_names_itself_in_the_breadcrumb(tmp_path, service_result):
-    breadcrumbs = tmp_path / "reset-reason"
-    assert stopped(breadcrumbs, service_result).returncode == 0
-    assert (breadcrumbs / "critical-service").read_text() == "ci4rail-health-monitor.service\n"
+def test_a_failed_monitor_names_itself_in_the_breadcrumb(breadcrumbs, service_result):
+    state, command = breadcrumbs
+    assert stopped(command, service_result).returncode == 0
+    assert (state / "critical-service").read_text() == "ci4rail-health-monitor.service\n"
 
 
-def test_an_orderly_stop_of_the_monitor_leaves_no_breadcrumb(tmp_path):
-    breadcrumbs = tmp_path / "reset-reason"
-    assert stopped(breadcrumbs, "success").returncode == 0
-    assert not (breadcrumbs / "critical-service").exists()
+def test_an_orderly_stop_of_the_monitor_leaves_no_breadcrumb(breadcrumbs):
+    state, command = breadcrumbs
+    assert stopped(command, "success").returncode == 0
+    assert not (state / "critical-service").exists()
 
 
-def test_a_failed_monitor_keeps_the_breadcrumb_of_the_service_it_escalated(tmp_path):
-    breadcrumbs = tmp_path / "reset-reason"
-    breadcrumbs.mkdir()
-    (breadcrumbs / "critical-service").write_text("docker.service\n")
-    assert stopped(breadcrumbs, "exit-code").returncode == 0
-    assert (breadcrumbs / "critical-service").read_text() == "docker.service\n"
+def test_a_failed_monitor_keeps_the_breadcrumb_of_the_service_it_escalated(breadcrumbs):
+    state, command = breadcrumbs
+    state.mkdir(parents=True)
+    (state / "critical-service").write_text("docker.service\n")
+    assert stopped(command, "exit-code").returncode == 0
+    assert (state / "critical-service").read_text() == "docker.service\n"
+
+
+def test_a_probe_round_ends_as_soon_as_every_probe_is_back(monkeypatch):
+    """Rounds must not stretch to the watchdog ping interval (10 s) when the probes answer at once."""
+    import time
+    monkeypatch.setattr(monitor, "probe", lambda service: ProbeResult.ok())
+    start = time.monotonic()
+    results = monitor.probe_round(monitor.Systemd())
+    assert time.monotonic() - start < 2
+    assert set(results) == set(SERVICES)
 
 
 def test_the_hard_timeout_also_ends_helpers_the_probe_command_started(tools, tmp_path):

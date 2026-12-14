@@ -64,11 +64,10 @@ are skipped.
 | Persistence | `test_persistent_logging` | Write journal marker, rotate, reboot | Marker readable from previous boot; `/var/log` ≤ 100 MiB + 2 MiB |
 | Persistence | `test_journal_size_limit_under_load` | Write 4 × 32 MiB random data into the journal | All data accepted; journal disk usage ≤ 100 MiB |
 | Persistence | `test_rootfs_spare_capacity` | Free space on rootfs | ≥ 10 % available |
-| Watchdog | `test_hardware_watchdog_active` | `/sys/class/watchdog/watchdog0`, PID 1's open files | `state` active, `nowayout` 1, `timeout` 30 s; systemd (PID 1) holds `/dev/watchdog0` |
-| Watchdog | `test_kernel_watchdog_settings` | Kernel watchdog chain (#158) | `watchdog.handle_boot_enabled=Y`, `open_timeout` 120 s; `kernel.panic` 10, `softlockup_panic` 1, `hardlockup_panic` 1, `hung_task_panic` 0 |
-| Watchdog | `test_health_monitor_running` | Health monitor and Critical services | `ci4rail-health-monitor` active, `ci4rail-health-status` healthy within 110 s; `systemd-networkd`, `containerd`, `docker`, `mender-authd`, `mender-updated` have `Restart=always`, `StartLimitAction=reboot` |
+| Watchdog | `test_systemd_services_the_hardware_watchdog` | PID 1's open files | systemd (PID 1) holds `/dev/watchdog0` (the settings are checked by `test_watchdog_baseline`) |
+| Watchdog | `test_health_monitor_reports_healthy` | `ci4rail-health-status` | Healthy within 110 s |
 | Watchdog | `test_reset_reason_reported` | Reset reason of the current boot | `/run/ci4rail/reset-reason` holds a valid reason, the Mender inventory script reports the same `reset_reason`, the journal has exactly one `Reset reason:` line |
-| Watchdog | `test_watchdog_settings_not_customizable` | Temporary factory os-customization layer with `etc/systemd/system.conf`, `etc/systemd/system.conf.d/99-zz-watchdog-override.conf` (`RuntimeWatchdogSec=2min`, `RebootWatchdogSec=0`) and `etc/sysctl.d/99-zz-watchdog-override.conf` (`kernel.panic=0`, lockup panics off); two reboots | systemd runtime 30 s / reboot 2 min, watchdog timeout 30 s and the kernel sysctls unchanged; layer removed afterwards |
+| Watchdog | `test_watchdog_settings_not_customizable` | Temporary factory os-customization layer that tries to weaken the watchdog chain; two reboots. Manager: `etc/systemd/system.conf`, `etc/systemd/system.conf.d/99-zz-watchdog-override.conf` (`RuntimeWatchdogSec=2min`, `RebootWatchdogSec=0`). Kernel: `etc/sysctl.d/99-zz-watchdog-override.conf` (panic and lockup detectors off). Units: masks of `ci4rail-reset-reason` and `ci4rail-watchdog-sysctl`, a Health monitor drop-in (`FailureAction=none`, `WatchdogSec=0`), a mask of `ci4rail-watchdog-generator` in `etc/systemd/system-generators`. Critical services: drop-ins with `Restart=no`, `StartLimitAction=none` for docker (also under the Core OS drop-in's name), `mender-.service.d` and `etc/systemd/system.control/containerd.service.d` | Every setting of the baseline's `watchdog` section unchanged (as in `test_watchdog_baseline`); layer removed afterwards |
 | App module (direct) | `test_commit_keeps_backup_until_cleanup` | Install + commit new app version | Backup kept after commit, removed after Cleanup (idempotent); new version runs |
 | App module (direct) | `test_rollback_restores_reused_tag_and_allows_next_update` [uncommitted, commit-leave-failure] | Rollback after install (and after commit) | Old image/tag and container restored; repeated rollback is a no-op; next update works |
 | App module (direct) | `test_failed_image_load_leaves_old_containers_running` | Corrupt image archive | Install fails, old container keeps running unchanged |
@@ -125,8 +124,8 @@ no egress monitoring.
 | Security | `test_service_privileges` | Processes owning listening sockets (`lsof`) | Root-owned network services only from the allowed list |
 | Security | `test_egress` | Egress monitoring | Skipped (profile does not restrict egress) |
 | Security | `test_protocol_abuse` | Malformed TCP/UDP traffic to open ports | Open ports unchanged afterwards; SSH still reachable |
-| Security | `test_systemd_watchdog` | systemd manager watchdog properties (`busctl`) | Runtime 30 s, reboot 2 min, device `/dev/watchdog0`, whatever the profile ships |
-| Security | `test_systemd_manager_dropins_not_customizable` | `/etc/systemd/system.conf.d` | Empty and read-only, so no os-customization drop-in reaches systemd |
+| Security | `test_watchdog_baseline` | `watchdog` section of the security baseline: systemd manager (`busctl`), `/sys/class/watchdog/watchdog0`, watchdog module parameters, kernel sysctls, `systemctl show` of the watchdog-chain units and the Critical services | Runtime 30 s, reboot 2 min, `/dev/watchdog0`; watchdog active, nowayout, 30 s; `handle_boot_enabled` Y, `open_timeout` 120; `kernel.panic` 10, soft/hard-lockup panic 1, lockup detectors on (threshold 10), `hung_task_panic` 0; Health monitor, Reset reason and watchdog sysctls active, Health monitor `WatchdogSec` 1 min and `FailureAction=reboot`; `systemd-networkd`, `containerd`, `docker`, `mender-authd`, `mender-updated` with `Restart=always`, start limit 5 in 10 min, `StartLimitAction=reboot` — whatever the profile ships |
+| Security | `test_systemd_overrides_of_the_watchdog_policy_are_hidden` [system.conf.d, system.control, system-generators] | `/etc/systemd/<directory>` | Empty and read-only, so no os-customization file there reaches systemd |
 
 ---
 
@@ -166,8 +165,8 @@ logs in as `moducop` and runs commands through `sudo`.
 | Security | `test_service_privileges` | Root-owned listening processes | Only `sshd`, `dropbear`, `systemd`, `snmpd`, `nginx` |
 | Security | `test_egress` | Temporary nft output counters for 15 s | No packets outside LAN, io4edge links, DHCP broadcast, multicast, link-local and DNS/DHCP/NTP ports |
 | Security | `test_protocol_abuse` | Malformed TCP (22, 443) and UDP (161) traffic | Open ports unchanged afterwards; SSH still reachable |
-| Security | `test_systemd_watchdog` | systemd manager watchdog properties (`busctl`) | Runtime 30 s, reboot 2 min, device `/dev/watchdog0`, whatever the profile ships |
-| Security | `test_systemd_manager_dropins_not_customizable` | `/etc/systemd/system.conf.d` | Empty and read-only, so no os-customization drop-in reaches systemd |
+| Security | `test_watchdog_baseline` | `watchdog` section of the security baseline: systemd manager (`busctl`), `/sys/class/watchdog/watchdog0`, watchdog module parameters, kernel sysctls, `systemctl show` of the watchdog-chain units and the Critical services | Runtime 30 s, reboot 2 min, `/dev/watchdog0`; watchdog active, nowayout, 30 s; `handle_boot_enabled` Y, `open_timeout` 120; `kernel.panic` 10, soft/hard-lockup panic 1, lockup detectors on (threshold 10), `hung_task_panic` 0; Health monitor, Reset reason and watchdog sysctls active, Health monitor `WatchdogSec` 1 min and `FailureAction=reboot`; `systemd-networkd`, `containerd`, `docker`, `mender-authd`, `mender-updated` with `Restart=always`, start limit 5 in 10 min, `StartLimitAction=reboot` — whatever the profile ships |
+| Security | `test_systemd_overrides_of_the_watchdog_policy_are_hidden` [system.conf.d, system.control, system-generators] | `/etc/systemd/<directory>` | Empty and read-only, so no os-customization file there reaches systemd |
 
 ---
 
@@ -213,6 +212,7 @@ they leave the flashed CoreOS active.
 | `test_hung_critical_service_reset` | Marker `destructive`. After the 5 min grace period and a healthy probe round, `kill -STOP` dockerd. Pass: next kernel starts 120..350 s later (3 failed rounds of 60 s, orderly shutdown, boot), Reset reason `critical-service docker.service` |
 | `test_orderly_reboot_reset_reason` | Marker `destructive`. `systemctl reboot`. Pass: Reset reason `reboot` |
 | `test_power_cycle_reset_reason` | Marker `destructive`. Power off/on through the station relay (skipped without relay). Pass: Reset reason `power-on` |
+| `test_update_breaking_a_critical_service_is_rolled_back` | Marker `destructive`; needs a dedicated staging artifact (below), skipped without one. Deploys a Core OS update whose rootfs breaks a Critical service through the core API. Pass: the deployment fails, the target is back on the previous slot (`mender_boot_part` unchanged, `upgrade_available=0`), the core API reports the previous Core OS, and the Critical services are healthy again |
 | Feature tests (`modem`, `wifi`, `serial`, `io4edge`, `ethernet2` on CPU01Plus) | Feature not declared in the CI station configuration |
 
 The watchdog reset tests (`test_watchdog.py`, markers `watchdog and destructive`) reset the shared target on
@@ -220,3 +220,22 @@ purpose and must run sequentially: `./run.sh --station STATION --skip-flash -m "
 Every one of them also checks that the Reset reason is reported consistently (as in `test_reset_reason_reported`).
 Timings are measured from the provoked failure to the start of the next kernel (host time of the first SSH
 answer minus the new boot's uptime) and include up to 30 s for SPL/U-Boot.
+
+### Artifact for `test_update_breaking_a_critical_service_is_rolled_back`
+
+A staging Core OS artifact with a new version whose rootfs breaks a Critical service. It cannot be made by
+repacking (the dm-verity root hash is in the signed FIT), so build it like the core API smoke image
+(`tests/scripts/build-core-api-smoke-image.sh`) with a throwaway change, for example in
+appended temporarily to meta-ci4rail-bsp `recipes-containers/docker/docker-moby_git.bbappend` (never commit it):
+
+```
+do_install:append() {
+    sed -i 's#^ExecStart=.*#ExecStart=/bin/false#' ${D}${systemd_system_unitdir}/docker.service
+}
+```
+
+then `tests/scripts/build-core-api-smoke-image.sh cpu01 v3.0.0.broken-docker.1` (or `cpu01plus`), revert the
+change, and pass the resulting `.mender` with `--broken-core-os-artifact PATH` (or `watchdog_broken_core_os_artifact`
+in the station config): `./run.sh --station STATION --skip-flash -m "watchdog and destructive" -k rolled_back`.
+dockerd then exits at once, its start limit reboots the device, and the boot count or commit gating rolls the
+update back. The test allows for commit gating's 10 min plus several boots.

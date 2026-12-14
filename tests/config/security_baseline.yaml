@@ -32,9 +32,57 @@ security_baseline:
     tcp_connect_timeout_seconds: 2
     udp_payload_bytes: 1200
   max_cvss: 0.0
-  # Effective systemd manager watchdog (`systemctl show`), Core OS policy that
-  # an os-customization cannot override (ADR 0002, #159).
-  systemd_watchdog:
-    RuntimeWatchdogUSec: 30000000
-    RebootWatchdogUSec: 120000000
-    WatchdogDevice: /dev/watchdog0
+  # Watchdog concept (ADR 0002, spec #157): Core OS policy that an os-customization cannot
+  # override. Checked by test_security.py::test_watchdog_baseline on every profile and by
+  # test_watchdog.py::test_watchdog_settings_not_customizable with an override attempt.
+  watchdog:
+    # Effective systemd manager settings (`busctl get-property ... Manager`, #159).
+    systemd_manager:
+      RuntimeWatchdogUSec: 30000000
+      RebootWatchdogUSec: 120000000
+      WatchdogDevice: /dev/watchdog0
+    # Hardware watchdog as the kernel reports it (/sys/class/watchdog/watchdog0, #158).
+    hardware_watchdog:
+      state: active
+      nowayout: "1"
+      timeout: "30"
+    # watchdog core module parameters (/sys/module/watchdog/parameters, #158).
+    kernel_watchdog_parameters:
+      handle_boot_enabled: "Y"
+      open_timeout: "120"
+    # Kernel failures reset the device (`sysctl -n`; Kconfig defaults, re-applied after
+    # /etc/sysctl.d by ci4rail-watchdog-sysctl.service, #158). Slow eMMC I/O gives false
+    # hung-task positives, so hung tasks must not panic.
+    kernel_sysctls:
+      kernel.panic: "10"
+      kernel.softlockup_panic: "1"
+      kernel.hardlockup_panic: "1"
+      kernel.watchdog: "1"
+      kernel.soft_watchdog: "1"
+      kernel.nmi_watchdog: "1"
+      kernel.watchdog_thresh: "10"
+      kernel.hung_task_panic: "0"
+    # Units of the watchdog chain (`systemctl show`, #160, #161).
+    units:
+      ci4rail-health-monitor.service:
+        ActiveState: active
+        WatchdogUSec: "1min"
+        FailureAction: reboot
+        Restart: "no"
+      ci4rail-reset-reason.service:
+        ActiveState: active
+      ci4rail-watchdog-sysctl.service:
+        ActiveState: active
+    # The Critical services the Health monitor probes, and the restart/start-limit settings each gets (#160).
+    critical_services:
+      - systemd-networkd.service
+      - containerd.service
+      - docker.service
+      - mender-authd.service
+      - mender-updated.service
+    critical_service_units:
+      Restart: always
+      RestartPreventExitStatus: ""
+      StartLimitBurst: 5
+      StartLimitIntervalUSec: 10min
+      StartLimitAction: reboot

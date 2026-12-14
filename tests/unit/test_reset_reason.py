@@ -96,9 +96,29 @@ def test_orderly_power_off_then_power_on_is_power_on(device, pmic):
     assert reason(device, pmic) == "power-on\n"
 
 
+def mark_critical_service(device, unit, *options):
+    """The command the Health monitor runs before its orderly reboot (contract with #160)."""
+    return subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "mark-critical-service",
+         "--state-dir", str(device / "data/ci4rail/reset-reason"), *options, unit],
+        text=True, capture_output=True, timeout=30)
+
+
 def health_monitor_reboots_for(device, unit):
-    """What the Health monitor does before its orderly reboot (contract with #160)."""
-    (device / "data/ci4rail/reset-reason/critical-service").write_text(unit + "\n")
+    """The Health monitor names the Critical service it reboots for."""
+    result = mark_critical_service(device, unit)
+    assert result.returncode == 0, result.stderr
+
+
+def test_the_health_monitor_names_the_service_on_data(device):
+    health_monitor_reboots_for(device, "docker.service")
+    assert (device / "data/ci4rail/reset-reason/critical-service").read_text() == "docker.service\n"
+
+
+def test_naming_a_service_can_keep_the_name_already_given(device):
+    health_monitor_reboots_for(device, "docker.service")
+    assert mark_critical_service(device, "ci4rail-health-monitor.service", "--keep-existing").returncode == 0
+    assert (device / "data/ci4rail/reset-reason/critical-service").read_text() == "docker.service\n"
 
 
 @pytest.mark.parametrize("pmic", [NO_PMIC_EVENT, PWRON, "none"])
@@ -231,7 +251,7 @@ def test_without_a_pmic_to_read_it_still_classifies(device):
 
 
 def test_garbled_critical_service_marker_is_critical_service_without_a_name(device):
-    health_monitor_reboots_for(device, "docker.service; rm -rf /")
+    (device / "data/ci4rail/reset-reason/critical-service").write_text("docker.service; rm -rf /\n")
     assert reason(device, NO_PMIC_EVENT) == "critical-service\n"
 
 

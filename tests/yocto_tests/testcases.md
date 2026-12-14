@@ -64,6 +64,11 @@ are skipped.
 | Persistence | `test_persistent_logging` | Write journal marker, rotate, reboot | Marker readable from previous boot; `/var/log` ≤ 100 MiB + 2 MiB |
 | Persistence | `test_journal_size_limit_under_load` | Write 4 × 32 MiB random data into the journal | All data accepted; journal disk usage ≤ 100 MiB |
 | Persistence | `test_rootfs_spare_capacity` | Free space on rootfs | ≥ 10 % available |
+| Watchdog | `test_hardware_watchdog_active` | `/sys/class/watchdog/watchdog0`, PID 1's open files | `state` active, `nowayout` 1, `timeout` 30 s; systemd (PID 1) holds `/dev/watchdog0` |
+| Watchdog | `test_kernel_watchdog_settings` | Kernel watchdog chain (#158) | `watchdog.handle_boot_enabled=Y`, `open_timeout` 120 s; `kernel.panic` 10, `softlockup_panic` 1, `hardlockup_panic` 1, `hung_task_panic` 0 |
+| Watchdog | `test_health_monitor_running` | Health monitor and Critical services | `ci4rail-health-monitor` active, `ci4rail-health-status` healthy within 110 s; `systemd-networkd`, `containerd`, `docker`, `mender-authd`, `mender-updated` have `Restart=always`, `StartLimitAction=reboot` |
+| Watchdog | `test_reset_reason_reported` | Reset reason of the current boot | `/run/ci4rail/reset-reason` holds a valid reason, the Mender inventory script reports the same `reset_reason`, the journal has exactly one `Reset reason:` line |
+| Watchdog | `test_watchdog_settings_not_customizable` | Temporary factory os-customization layer with `etc/systemd/system.conf`, `etc/systemd/system.conf.d/99-zz-watchdog-override.conf` (`RuntimeWatchdogSec=2min`, `RebootWatchdogSec=0`) and `etc/sysctl.d/99-zz-watchdog-override.conf` (`kernel.panic=0`, lockup panics off); two reboots | systemd runtime 30 s / reboot 2 min, watchdog timeout 30 s and the kernel sysctls unchanged; layer removed afterwards |
 | App module (direct) | `test_commit_keeps_backup_until_cleanup` | Install + commit new app version | Backup kept after commit, removed after Cleanup (idempotent); new version runs |
 | App module (direct) | `test_rollback_restores_reused_tag_and_allows_next_update` [uncommitted, commit-leave-failure] | Rollback after install (and after commit) | Old image/tag and container restored; repeated rollback is a no-op; next update works |
 | App module (direct) | `test_failed_image_load_leaves_old_containers_running` | Corrupt image archive | Install fails, old container keeps running unchanged |
@@ -203,4 +208,15 @@ they leave the flashed CoreOS active.
 | Test | Reason |
 |---|---|
 | `test_sdcard` | Marker `destructive` (overwrites the removable SD card), excluded from step 1 |
+| `test_watchdog_reset` [freeze-pid1, stop-servicing] | Marker `destructive` (resets the target). Freezes PID 1 (cgroup `init.scope`), or switches systemd's runtime watchdog off over D-Bus. Pass: the target comes back by itself, the next kernel starts 15..60 s later (30 s watchdog + 30 s to the kernel), Reset reason `watchdog` |
+| `test_kernel_panic_reset` | Marker `destructive`. `echo c > /proc/sysrq-trigger`. Pass: next kernel starts 10..40 s later, Reset reason `kernel-panic` |
+| `test_hung_critical_service_reset` | Marker `destructive`. After the 5 min grace period and a healthy probe round, `kill -STOP` dockerd. Pass: next kernel starts 120..350 s later (3 failed rounds of 60 s, orderly shutdown, boot), Reset reason `critical-service docker.service` |
+| `test_orderly_reboot_reset_reason` | Marker `destructive`. `systemctl reboot`. Pass: Reset reason `reboot` |
+| `test_power_cycle_reset_reason` | Marker `destructive`. Power off/on through the station relay (skipped without relay). Pass: Reset reason `power-on` |
 | Feature tests (`modem`, `wifi`, `serial`, `io4edge`, `ethernet2` on CPU01Plus) | Feature not declared in the CI station configuration |
+
+The watchdog reset tests (`test_watchdog.py`, markers `watchdog and destructive`) reset the shared target on
+purpose and must run sequentially: `./run.sh --station STATION --skip-flash -m "watchdog and destructive"`.
+Every one of them also checks that the Reset reason is reported consistently (as in `test_reset_reason_reported`).
+Timings are measured from the provoked failure to the start of the next kernel (host time of the first SSH
+answer minus the new boot's uptime) and include up to 30 s for SPL/U-Boot.

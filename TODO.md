@@ -12,7 +12,6 @@
 [x] disable kernel messages on console
 [x] nftables
 [x] persistent logging
-[ ] watchdog support (via systemd)
 [ ] initially LEDs off
 
 [x] migration image SDCard staging

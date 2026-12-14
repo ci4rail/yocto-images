@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 600" width="1080" height="600" role="img" aria-label="Escalation ladder: crashed Critical services are restarted by systemd, hung ones make the Health monitor reboot the device, a hung Health monitor makes systemd reboot, a frozen userspace triggers the hardware watchdog, and kernel panics reset after 10 seconds. Application containers are not watched by the Core OS.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 624" width="1080" height="624" role="img" aria-label="Escalation ladder: crashed Critical services are restarted by systemd, hung ones make the Health monitor reboot the device, a hung Health monitor makes systemd reboot, a frozen userspace triggers the hardware watchdog, and kernel panics reset after 10 seconds. Application containers are not watched by the Core OS.">
 <title>Escalation ladder: crashed Critical services are restarted by systemd, hung ones make the Health monitor reboot the device, a hung Health monitor makes systemd reboot, a frozen userspace triggers the hardware watchdog, and kernel panics reset after 10 seconds. Application containers are not watched by the Core OS.</title>
 <style>
 text{fill:#14161a;font:14px Inter,"Helvetica Neue",Arial,sans-serif}
@@ -89,4 +89,5 @@ text{fill:#14161a;font:14px Inter,"Helvetica Neue",Arial,sans-serif}
 <text class="mono" x="880" y="540">reboot</text>
 
 <text class="s" x="20" y="590">Teal: the device keeps running. Coral: the device restarts. A power cycle or brown-out reports power-on.</text>
+<text class="s" x="20" y="612">Critical services: NetworkManager, containerd, docker, mender-authd, mender-updated, moducop-core-api-server.</text>
 </svg>

@@ -120,6 +120,8 @@ no egress monitoring.
 | Security | `test_service_privileges` | Processes owning listening sockets (`lsof`) | Root-owned network services only from the allowed list |
 | Security | `test_egress` | Egress monitoring | Skipped (profile does not restrict egress) |
 | Security | `test_protocol_abuse` | Malformed TCP/UDP traffic to open ports | Open ports unchanged afterwards; SSH still reachable |
+| Security | `test_systemd_watchdog` | systemd manager watchdog properties (`busctl`) | Runtime 30 s, reboot 2 min, device `/dev/watchdog0`, whatever the profile ships |
+| Security | `test_systemd_manager_dropins_not_customizable` | `/etc/systemd/system.conf.d` | Empty and read-only, so no os-customization drop-in reaches systemd |
 
 ---
 
@@ -159,6 +161,8 @@ logs in as `moducop` and runs commands through `sudo`.
 | Security | `test_service_privileges` | Root-owned listening processes | Only `sshd`, `dropbear`, `systemd`, `snmpd`, `nginx` |
 | Security | `test_egress` | Temporary nft output counters for 15 s | No packets outside LAN, io4edge links, DHCP broadcast, multicast, link-local and DNS/DHCP/NTP ports |
 | Security | `test_protocol_abuse` | Malformed TCP (22, 443) and UDP (161) traffic | Open ports unchanged afterwards; SSH still reachable |
+| Security | `test_systemd_watchdog` | systemd manager watchdog properties (`busctl`) | Runtime 30 s, reboot 2 min, device `/dev/watchdog0`, whatever the profile ships |
+| Security | `test_systemd_manager_dropins_not_customizable` | `/etc/systemd/system.conf.d` | Empty and read-only, so no os-customization drop-in reaches systemd |
 
 ---
 

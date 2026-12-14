@@ -75,7 +75,7 @@ security_baseline:
         ActiveState: active
     # The Critical services the Health monitor probes, and the restart/start-limit settings each gets (#160).
     critical_services:
-      - systemd-networkd.service
+      - NetworkManager.service
       - containerd.service
       - docker.service
       - mender-authd.service

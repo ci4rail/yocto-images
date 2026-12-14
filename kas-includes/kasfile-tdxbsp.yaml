@@ -4,7 +4,7 @@ repos:
   # ci4rail
   src/meta-ci4rail-bsp:
     url: https://github.com/ci4rail/meta-ci4rail-bsp.git
-    commit: 8e7d8e255c1e3030dc0c825ab494f791d9c3f434
+    commit: a94ce5b72bc2684cc2c9cda7c60f7919a7d04ea1
     branch: issue-157-watchdog-concept
 
   # from tdx: https://git.toradex.com/cgit/toradex-manifest.git/tree/bsp/pinned-nxp.xml?h=7.8.0

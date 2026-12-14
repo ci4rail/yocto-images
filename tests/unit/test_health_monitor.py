@@ -80,7 +80,7 @@ def test_a_healthy_probe_in_between_restarts_the_count(policy):
 
 def test_failures_of_different_services_do_not_add_up(policy):
     rounds = [round_results(docker=failed()), round_results(containerd=failed()),
-              round_results(systemd_networkd=failed()), round_results(docker=failed())]
+              round_results(NetworkManager=failed()), round_results(docker=failed())]
     assert all(policy.observe(after_grace(n), r).reboot is None for n, r in enumerate(rounds))
 
 

@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 600" width="1080" height="600" role="img" aria-label="Escalation ladder: crashed Critical services are restarted by systemd, hung ones make the Health monitor reboot the device, a hung Health monitor makes systemd reboot, a frozen userspace triggers the hardware watchdog, and kernel panics reset after 10 seconds. Application containers are not watched by the Core OS.">
+<title>Escalation ladder: crashed Critical services are restarted by systemd, hung ones make the Health monitor reboot the device, a hung Health monitor makes systemd reboot, a frozen userspace triggers the hardware watchdog, and kernel panics reset after 10 seconds. Application containers are not watched by the Core OS.</title>
+<style>
+text{fill:#14161a;font:14px Inter,"Helvetica Neue",Arial,sans-serif}
+.b{font-weight:600}.s{font-size:13px;fill:#5b6168}.h{font-size:13px;fill:#5b6168;font-weight:600}
+.mono{font:13px "JetBrains Mono","DejaVu Sans Mono",monospace;fill:#b8432a}.ok{fill:#0b5d63}
+.bx{fill:#ffffff;stroke:#d5d9dc;stroke-width:1.5}.gx{fill:none;stroke:#d5d9dc;stroke-width:1.5;stroke-dasharray:5 4}
+.tx{fill:#e3f1f1;stroke:#0b5d63;stroke-width:1.5}.wx{fill:#fbebe6;stroke:#b8432a;stroke-width:1.5}
+.ln{stroke:#14161a;stroke-width:1.5;fill:none}.wl{stroke:#b8432a;stroke-width:1.5;fill:none;stroke-dasharray:6 4}
+.wd{stroke:#0b5d63;stroke-width:8;stroke-linecap:round}.ah{fill:#14161a}.aw{fill:#b8432a}.at{fill:#0b5d63}
+</style>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<defs>
+<marker id="a3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="ah" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<text class="h" x="20" y="40">What goes wrong</text>
+<text class="h" x="320" y="40">Who notices, how fast</text>
+<text class="h" x="640" y="40">What happens</text>
+<text class="h" x="880" y="40">Reset reason</text>
+
+<rect class="gx" x="20" y="62" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="86">An app container fails</text><text class="s" x="34" y="106">your docker compose application</text>
+<line class="ln" x1="290" y1="91" x2="318" y2="91" marker-end="url(#a3)"/>
+<rect class="gx" x="320" y="62" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="86">Not the Core OS</text><text class="s" x="334" y="106">compose healthcheck and restart policy</text>
+<line class="ln" x1="610" y1="91" x2="638" y2="91" marker-end="url(#a3)"/>
+<rect class="gx" x="640" y="62" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="86">Your app's policy</text><text class="s" x="654" y="106">the device keeps running</text>
+<text class="s" x="880" y="96">none</text>
+
+<rect class="bx" x="20" y="136" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="160">A Critical service exits</text><text class="s" x="34" y="180">crashes or stops</text>
+<line class="ln" x1="290" y1="165" x2="318" y2="165" marker-end="url(#a3)"/>
+<rect class="bx" x="320" y="136" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="160">systemd, at once</text><text class="s" x="334" y="180">Restart=always</text>
+<line class="ln" x1="610" y1="165" x2="638" y2="165" marker-end="url(#a3)"/>
+<rect class="tx" x="640" y="136" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="160">Restarted</text><text class="s" x="654" y="180">5 starts in 10 min: reboot</text>
+<text class="mono" x="880" y="170">reboot</text>
+
+<rect class="bx" x="20" y="210" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="234">A Critical service hangs</text><text class="s" x="34" y="254">running, but stops answering</text>
+<line class="ln" x1="290" y1="239" x2="318" y2="239" marker-end="url(#a3)"/>
+<rect class="bx" x="320" y="210" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="234">Health monitor, probes every 60 s</text><text class="s" x="334" y="254">3 failures in a row, after 5 min uptime</text>
+<line class="ln" x1="610" y1="239" x2="638" y2="239" marker-end="url(#a3)"/>
+<rect class="wx" x="640" y="210" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="234">Orderly reboot</text><text class="s" x="654" y="254">names the hung service</text>
+<text class="mono" x="880" y="234">critical-service</text><text class="mono" x="880" y="254">&lt;unit&gt;</text>
+
+<rect class="bx" x="20" y="284" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="308">The Health monitor hangs</text><text class="s" x="34" y="328">or crashes</text>
+<line class="ln" x1="290" y1="313" x2="318" y2="313" marker-end="url(#a3)"/>
+<rect class="bx" x="320" y="284" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="308">systemd, within 60 s</text><text class="s" x="334" y="328">WatchdogSec=60s</text>
+<line class="ln" x1="610" y1="313" x2="638" y2="313" marker-end="url(#a3)"/>
+<rect class="wx" x="640" y="284" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="308">Orderly reboot</text><text class="s" x="654" y="328">FailureAction=reboot</text>
+<text class="mono" x="880" y="318">reboot</text>
+
+<rect class="bx" x="20" y="358" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="382">systemd or userspace freezes</text><text class="s" x="34" y="402">nobody services the watchdog</text>
+<line class="ln" x1="290" y1="387" x2="318" y2="387" marker-end="url(#a3)"/>
+<rect class="bx" x="320" y="358" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="382">Hardware watchdog, 30 s</text><text class="s" x="334" y="402">RuntimeWatchdogSec=30s</text>
+<line class="ln" x1="610" y1="387" x2="638" y2="387" marker-end="url(#a3)"/>
+<rect class="wx" x="640" y="358" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="382">Hard reset</text><text class="s" x="654" y="402">the SoC resets</text>
+<text class="mono" x="880" y="392">watchdog</text>
+
+<rect class="bx" x="20" y="432" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="456">The kernel panics or locks up</text><text class="s" x="34" y="476">soft or hard lockup</text>
+<line class="ln" x1="290" y1="461" x2="318" y2="461" marker-end="url(#a3)"/>
+<rect class="bx" x="320" y="432" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="456">Kernel, lockup seen in 10–20 s</text><text class="s" x="334" y="476">a lockup becomes a panic</text>
+<line class="ln" x1="610" y1="461" x2="638" y2="461" marker-end="url(#a3)"/>
+<rect class="wx" x="640" y="432" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="456">Reset after 10 s</text><text class="s" x="654" y="476">kernel.panic=10</text>
+<text class="mono" x="880" y="466">kernel-panic</text>
+
+<rect class="bx" x="20" y="506" width="270" height="58" rx="6"/>
+<text class="b" x="34" y="530">A reboot hangs at shutdown</text><text class="s" x="34" y="550">a service will not stop</text>
+<line class="ln" x1="290" y1="535" x2="318" y2="535" marker-end="url(#a3)"/>
+<rect class="bx" x="320" y="506" width="290" height="58" rx="6"/>
+<text class="b" x="334" y="530">Hardware watchdog, 2 min</text><text class="s" x="334" y="550">RebootWatchdogSec=2min</text>
+<line class="ln" x1="610" y1="535" x2="638" y2="535" marker-end="url(#a3)"/>
+<rect class="wx" x="640" y="506" width="220" height="58" rx="6"/>
+<text class="b" x="654" y="530">Hard reset</text><text class="s" x="654" y="550">the reboot goes through</text>
+<text class="mono" x="880" y="540">reboot</text>
+
+<text class="s" x="20" y="590">Teal: the device keeps running. Coral: the device restarts. A power cycle or brown-out reports power-on.</text>
+</svg>

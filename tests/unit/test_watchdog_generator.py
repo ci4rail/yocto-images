@@ -169,12 +169,10 @@ def test_customization_dropins_of_critical_services_keep_everything_but_the_prot
 
 
 def test_dash_prefix_dropins_of_critical_services_are_filtered(device):
-    """systemd also applies systemd-.service.d/ to systemd-networkd.service and mender-.service.d/ to Mender."""
-    etc(device, "system/systemd-.service.d/zz.conf", "[Service]\nRestart=no\nNice=5\n")
-    etc(device, "system/mender-.service.d/zz.conf", "[Unit]\nStartLimitAction=none\n")
+    """systemd also applies mender-.service.d/ to mender-authd.service and mender-updated.service."""
+    etc(device, "system/mender-.service.d/zz.conf", "[Unit]\nStartLimitAction=none\n[Service]\nRestart=no\nNice=5\n")
     early = generate(device)
-    assert settings((early / "systemd-.service.d/zz.conf").read_text()) == ["Nice=5"]
-    assert settings((early / "mender-.service.d/zz.conf").read_text()) == []
+    assert settings((early / "mender-.service.d/zz.conf").read_text()) == ["Nice=5"]
 
 
 def test_dropins_of_unrelated_units_are_not_touched(device):

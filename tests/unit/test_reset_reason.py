@@ -157,13 +157,24 @@ def test_one_journal_line_with_the_reason_and_its_evidence(device):
     assert "orderly_shutdown=reboot" in line
 
 
-def going_down_for(device, job):
-    """Run the orderly-shutdown step the way its unit does, with systemd's job queue holding `job`."""
+def going_down_for(device, job, failed=()):
+    """Run the orderly-shutdown step the way its unit does: systemd's job queue holds `job`, and `failed`
+    lists (unit, Result, StartLimitAction) of the failed services."""
     bindir = device / "bin"
     bindir.mkdir()
-    systemctl = bindir / "systemctl"
     jobs = f"1234 {job} start running\\n" if job else ""
-    systemctl.write_text(f"#!/bin/sh\n[ \"$1\" = list-jobs ] && printf '{jobs}'\nexit 0\n")
+    units = "".join(f"{unit} loaded failed failed Some service\\n" for unit, _, _ in failed)
+    show = "\\n".join(f"Id={unit}\\nResult={result}\\nStartLimitAction={action}\\n"
+                      for unit, result, action in failed)
+    systemctl = bindir / "systemctl"
+    systemctl.write_text(f"""#!/bin/sh
+case "$1" in
+  list-jobs) printf '{jobs}' ;;
+  list-units) printf '{units}' ;;
+  show) printf '{show}' ;;
+esac
+exit 0
+""")
     systemctl.chmod(0o755)
     result = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "mark-shutdown",
@@ -222,3 +233,30 @@ def test_without_a_pmic_to_read_it_still_classifies(device):
 def test_garbled_critical_service_marker_is_critical_service_without_a_name(device):
     health_monitor_reboots_for(device, "docker.service; rm -rf /")
     assert reason(device, NO_PMIC_EVENT) == "critical-service\n"
+
+
+def test_health_monitor_that_failed_itself_is_critical_service(device):
+    """The monitor's own watchdog/failure reboots (FailureAction=reboot); it names itself (#160)."""
+    health_monitor_reboots_for(device, "ci4rail-health-monitor.service")
+    shutdown(device, "reboot")
+    assert reason(device, NO_PMIC_EVENT) == "critical-service ci4rail-health-monitor.service\n"
+
+
+def test_critical_service_crash_loop_is_critical_service_naming_the_unit(device):
+    """StartLimitAction=reboot leaves no breadcrumb of its own; the orderly shutdown finds the unit."""
+    going_down_for(device, "reboot.target", failed=[
+        ("snmpd.service", "exit-code", "none"),
+        ("docker.service", "start-limit-hit", "reboot"),
+    ])
+    assert reason(device, NO_PMIC_EVENT) == "critical-service docker.service\n"
+
+
+def test_start_limit_without_reboot_action_is_not_critical_service(device):
+    going_down_for(device, "reboot.target", failed=[("snmpd.service", "start-limit-hit", "none")])
+    assert reason(device, NO_PMIC_EVENT) == "reboot\n"
+
+
+def test_crash_loop_does_not_overwrite_the_health_monitors_breadcrumb(device):
+    health_monitor_reboots_for(device, "mender-updated.service")
+    going_down_for(device, "reboot.target", failed=[("docker.service", "start-limit-hit", "reboot")])
+    assert reason(device, NO_PMIC_EVENT) == "critical-service mender-updated.service\n"

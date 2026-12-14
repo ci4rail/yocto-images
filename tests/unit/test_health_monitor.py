@@ -397,3 +397,11 @@ def test_the_hard_timeout_also_ends_helpers_the_probe_command_started(tools, tmp
     result = probes.probe("docker.service", timeout=1)
     assert time.monotonic() - start < 5
     assert "no answer within 1 s" in result.detail
+
+
+def test_probe_commands_do_not_inherit_the_notify_socket(monkeypatch):
+    """Only the monitor talks to systemd; children with NOTIFY_SOCKET spam the journal (NotifyAccess=main)."""
+    import time
+    monkeypatch.setenv("NOTIFY_SOCKET", "/run/systemd/notify")
+    out = probes._run(["sh", "-c", "echo ${NOTIFY_SOCKET-unset}"], time.monotonic() + 5, 5)
+    assert out.strip() == "unset"

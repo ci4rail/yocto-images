@@ -280,3 +280,42 @@ def test_crash_loop_does_not_overwrite_the_health_monitors_breadcrumb(device):
     health_monitor_reboots_for(device, "mender-updated.service")
     going_down_for(device, "reboot.target", failed=[("docker.service", "start-limit-hit", "reboot")])
     assert reason(device, NO_PMIC_EVENT) == "critical-service mender-updated.service\n"
+
+
+def load_classifier():
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("ci4rail_reset_reason", str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def test_pmic_read_hands_the_kernel_an_i2c_rdwr_buffer(monkeypatch):
+    """Regression (found on CPU01): the ioctl got the buffer's raw address as int -> OverflowError on arm64."""
+    import ctypes
+    import fcntl
+    classifier = load_classifier()
+    monkeypatch.setattr(classifier, "find_pmic", lambda _: (0, 0x25))
+    monkeypatch.setattr(classifier, "PWRON_STAT_CLEAR_AFTER_READ", False)
+    monkeypatch.setattr(os, "open", lambda *_: 99)
+    monkeypatch.setattr(os, "close", lambda _: None)
+
+    def fake_ioctl(fd, request, arg, *rest):
+        assert not isinstance(arg, int), "pass the I2C_RDWR struct itself, not its address"
+        data = ctypes.cast(ctypes.addressof(arg), ctypes.POINTER(ctypes.c_void_p * 2)).contents
+        read_buf = ctypes.cast(ctypes.c_void_p.from_address(data[0] + 16 + 8), ctypes.POINTER(ctypes.c_uint8))
+        read_buf[0] = WDOGB
+        return 0
+    monkeypatch.setattr(fcntl, "ioctl", fake_ioctl)
+    assert classifier.read_pwron_stat("/unused") == WDOGB
+
+
+def test_an_unexpected_error_reading_the_pmic_counts_as_unreadable(monkeypatch):
+    classifier = load_classifier()
+
+    def broken(_):
+        raise OverflowError("boom")
+    monkeypatch.setattr(classifier, "read_pwron_stat", broken)
+    assert classifier.pmic_pwron_stat("read", "/unused") is None

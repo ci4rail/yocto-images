@@ -1,6 +1,8 @@
 """Watchdog concept on the target (spec #157, ADR 0002): Hardware watchdog, Health monitor, Reset reason.
 
-Non-destructive tests check the effective settings and run in CI step 1. Tests marked `destructive` reset the
+The effective settings are checked by test_security.py::test_watchdog_baseline against the `watchdog` section of
+config/security_baseline.yaml; here they are checked again with an os-customization that tries to override them.
+Non-destructive tests run in CI step 1. Tests marked `destructive` reset the
 target on purpose (freeze, panic, hung Critical service, reboot, power cycle) and check that it comes back by
 itself and reports the expected Reset reason. They share one target, so run them sequentially (no xdist):
 
@@ -10,30 +12,32 @@ Timing windows are measured from the moment a test provokes the reset to the sta
 estimated on the host as "first SSH answer of the new boot minus its uptime". That includes the time SPL and
 U-Boot need to start the kernel, hence BOOT_TO_KERNEL_S.
 """
+from pathlib import Path
+import shutil
 import time
+import uuid
 
-import paramiko
 import pytest
 
-from .ota import install_factory, reboot
+from .core_api import CoreAPI, artifact_command, core_version
+from .ota import (boot_id, boot_timeout, install_factory, reboot, sign_artifact, signing_material,
+                  wait_for_new_boot)
 from .setup import power_cycle
 from .station import quote
-from .test_security import manager_property
+from .watchdog import watchdog_differences
 
 pytestmark = [pytest.mark.hardware, pytest.mark.watchdog]
 
-# Core OS values (spec #157, ADR 0002; #158 kernel, #159 systemd, #160 Health monitor). Starting points that
-# are to be tuned on hardware: keep them in sync with the BSP.
+# Core OS timings the destructive tests measure (spec #157, ADR 0002; #158 kernel, #159 systemd, #160 Health
+# monitor). Starting points that are to be tuned on hardware: keep them in sync with the BSP and the baseline.
 RUNTIME_WATCHDOG_S = 30
-REBOOT_WATCHDOG_S = 120
 KERNEL_PANIC_TIMEOUT_S = 10
-WATCHDOG_OPEN_TIMEOUT_S = 120
 HEALTH_GRACE_PERIOD_S = 300
 HEALTH_PROBE_INTERVAL_S = 60
 HEALTH_PROBE_TIMEOUT_S = 20
 HEALTH_FAILURES_TO_REBOOT = 3
-CRITICAL_SERVICES = ["systemd-networkd.service", "containerd.service", "docker.service",
-                     "mender-authd.service", "mender-updated.service"]
+# Commit gating waits at most this long for the Critical services after an update (#162).
+COMMIT_DEADLINE_S = 600
 
 # Tolerances: from reset to a running kernel (PMIC cold reset, SPL, U-Boot, FIT verification) and for an
 # orderly shutdown (stop jobs).
@@ -43,44 +47,9 @@ ORDERLY_SHUTDOWN_S = 120
 RESET_REASONS = {"power-on", "reboot", "kernel-panic", "watchdog"}
 RESULT = "/run/ci4rail/reset-reason"
 INVENTORY = "/usr/share/mender/inventory/mender-inventory-reset-reason"
-WATCHDOG_SYSFS = "/sys/class/watchdog/watchdog0"
-KERNEL_SYSCTLS = {"kernel.panic": str(KERNEL_PANIC_TIMEOUT_S), "kernel.softlockup_panic": "1",
-                  "kernel.hardlockup_panic": "1"}
 
 
 # --- helpers ------------------------------------------------------------------------------------------------
-
-def boot_id(dut):
-    return dut.run("cat /proc/sys/kernel/random/boot_id").strip()
-
-
-def sysfs(dut, path):
-    return dut.run(f"cat {quote(path)}").strip()
-
-
-def sysctls(dut):
-    return {name: dut.run(f"sysctl -n {quote(name)}").strip() for name in KERNEL_SYSCTLS}
-
-
-def systemd_watchdog(station):
-    return {name: manager_property(station, name) for name in ("RuntimeWatchdogUSec", "RebootWatchdogUSec")}
-
-
-def wait_for_new_boot(station, old_boot, timeout):
-    """Wait until the target answers with another boot ID; return the host's monotonic time of its kernel start."""
-    dut = station.dut
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        try:
-            output = dut.run("cat /proc/sys/kernel/random/boot_id /proc/uptime", timeout=10).split()
-        except (OSError, RuntimeError, TimeoutError, paramiko.SSHException):
-            time.sleep(2)
-            continue
-        if output[0] != old_boot:
-            return time.monotonic() - float(output[1])
-        time.sleep(2)
-    raise AssertionError(f"Target did not come back with a new boot within {timeout} s")
-
 
 def reset_reason(dut):
     """The Reset reason of the current boot, checked to be reported consistently (result, inventory, journal)."""
@@ -88,7 +57,7 @@ def reset_reason(dut):
     while dut.run(f"test -r {RESULT} && echo yes", check=False).strip() != "yes":
         assert time.monotonic() < deadline, f"{RESULT} missing: the reset-reason classifier did not run"
         time.sleep(2)
-    reason = sysfs(dut, RESULT)
+    reason = dut.run(f"cat {RESULT}").strip()
     assert dut.run(INVENTORY).strip() == f"reset_reason={reason}", "Mender inventory disagrees with " + RESULT
     logged = [line for line in dut.run("journalctl -b -t ci4rail-reset-reason --no-pager -o cat").splitlines()
               if line.startswith("Reset reason:")]
@@ -123,36 +92,15 @@ def provoke(dut, command):
 
 # --- non-destructive -------------------------------------------------------------------------------------------
 
-def test_hardware_watchdog_active(station):
-    """The Hardware watchdog runs, cannot be stopped, and systemd services it with the runtime timeout."""
-    dut = station.dut
-    assert {name: sysfs(dut, f"{WATCHDOG_SYSFS}/{name}") for name in ("state", "nowayout", "timeout")} == \
-        {"state": "active", "nowayout": "1", "timeout": str(RUNTIME_WATCHDOG_S)}
-    assert dut.run("ls -l /proc/1/fd | grep -c /dev/watchdog0", check=False).strip() != "0", \
+def test_systemd_services_the_hardware_watchdog(station):
+    """systemd (PID 1) holds the Hardware watchdog open; its settings are in the security baseline."""
+    assert station.dut.run("ls -l /proc/1/fd | grep -c /dev/watchdog0", check=False).strip() != "0", \
         "systemd (PID 1) does not hold /dev/watchdog0"
 
 
-def test_kernel_watchdog_settings(station):
-    """Kernel watchdog chain (#158): boot handover, open timeout, panics and lockups reset the device."""
-    dut = station.dut
-    params = "/sys/module/watchdog/parameters"
-    assert sysfs(dut, f"{params}/handle_boot_enabled") == "Y"
-    assert sysfs(dut, f"{params}/open_timeout") == str(WATCHDOG_OPEN_TIMEOUT_S)
-    assert sysctls(dut) == KERNEL_SYSCTLS
-    # Slow eMMC I/O gives false hung-task positives: hung tasks must not panic.
-    assert dut.run("sysctl -n kernel.hung_task_panic 2>/dev/null || echo 0").strip() == "0"
-
-
-def test_health_monitor_running(station):
-    """The Health monitor runs and reports the Critical services healthy; they restart and reboot on crash loops."""
-    dut = station.dut
-    assert dut.run("systemctl is-active ci4rail-health-monitor.service", check=False).strip() == "active"
-    # The first probe round ends shortly after start; services may still be starting after a recent boot.
-    wait_healthy(dut, HEALTH_PROBE_INTERVAL_S + HEALTH_PROBE_TIMEOUT_S + 30)
-    for service in CRITICAL_SERVICES:
-        props = dict(line.split("=", 1) for line in dut.run(
-            f"systemctl show -p Restart -p StartLimitAction {service}").splitlines())
-        assert props == {"Restart": "always", "StartLimitAction": "reboot"}, f"{service}: {props}"
+def test_health_monitor_reports_healthy(station):
+    """The Health monitor reports the Critical services healthy (they may still be starting after a boot)."""
+    wait_healthy(station.dut, HEALTH_PROBE_INTERVAL_S + HEALTH_PROBE_TIMEOUT_S + 30)
 
 
 def test_reset_reason_reported(station):
@@ -161,20 +109,35 @@ def test_reset_reason_reported(station):
     assert reason in RESET_REASONS or reason.startswith("critical-service"), reason
 
 
-# An os-customization that tries to weaken the watchdog. Values are distinguishable from the Core OS ones but
-# still keep the target alive if they were applied (RuntimeWatchdogSec=0 would let the kernel's open timeout
-# reset the target in a loop, and the test could not remove the layer again).
+# An os-customization that tries to weaken the watchdog chain. Values are distinguishable from the Core OS ones
+# but still keep the target alive if they were applied (RuntimeWatchdogSec=0 would let the kernel's open timeout
+# reset the target in a loop, and the test could not remove the layer again). An empty unit file masks a unit,
+# like a symlink to /dev/null.
 OVERRIDE_MANAGER = "[Manager]\nRuntimeWatchdogSec=2min\nRebootWatchdogSec=0\n"
+WEAKEN_CRITICAL_SERVICE = "[Unit]\nStartLimitAction=none\nStartLimitBurst=1000\n[Service]\nRestart=no\n"
 OVERRIDE_FILES = {
     "etc/systemd/system.conf": OVERRIDE_MANAGER,
     "etc/systemd/system.conf.d/99-zz-watchdog-override.conf": OVERRIDE_MANAGER,
     "etc/sysctl.d/99-zz-watchdog-override.conf":
-        "kernel.panic = 0\nkernel.softlockup_panic = 0\nkernel.hardlockup_panic = 0\n",
+        "kernel.panic = 0\nkernel.softlockup_panic = 0\nkernel.hardlockup_panic = 0\nkernel.watchdog = 0\n"
+        "kernel.nmi_watchdog = 0\n",
+    # Unit masks and overrides of the watchdog chain
+    "etc/systemd/system/ci4rail-reset-reason.service": "",
+    "etc/systemd/system/ci4rail-watchdog-sysctl.service": "",
+    "etc/systemd/system/ci4rail-health-monitor.service.d/zz-watchdog-override.conf":
+        "[Unit]\nFailureAction=none\n[Service]\nWatchdogSec=0\n",
+    "etc/systemd/system-generators/ci4rail-watchdog-generator": "",
+    # Drop-ins that would take the restart and start limit away from Critical services
+    "etc/systemd/system/docker.service.d/zz-watchdog-override.conf": WEAKEN_CRITICAL_SERVICE,
+    "etc/systemd/system/docker.service.d/50-ci4rail-critical-service.conf": WEAKEN_CRITICAL_SERVICE,
+    "etc/systemd/system/mender-.service.d/zz-watchdog-override.conf": WEAKEN_CRITICAL_SERVICE,
+    "etc/systemd/system.control/containerd.service.d/50-watchdog-override.conf": WEAKEN_CRITICAL_SERVICE,
 }
 
 
-def test_watchdog_settings_not_customizable(station):
-    """An os-customization layer that tries to override the watchdog settings leaves them unchanged.
+def test_watchdog_settings_not_customizable(station, baseline):
+    """An os-customization layer that tries to override the watchdog settings, mask or override the units of the
+    watchdog chain, or weaken the Critical services leaves every setting of the security baseline unchanged.
 
     Uses a temporary factory layer (same /etc overlay as the user customization, but restorable), which costs
     two reboots.
@@ -191,10 +154,7 @@ def test_watchdog_settings_not_customizable(station):
         for path in OVERRIDE_FILES:
             dut.run(f"test -f /data/os-customization/factory/{path}")
         # ...and without effect.
-        assert systemd_watchdog(station) == {"RuntimeWatchdogUSec": RUNTIME_WATCHDOG_S * 1_000_000,
-                                         "RebootWatchdogUSec": REBOOT_WATCHDOG_S * 1_000_000}
-        assert sysfs(dut, f"{WATCHDOG_SYSFS}/timeout") == str(RUNTIME_WATCHDOG_S)
-        assert sysctls(dut) == KERNEL_SYSCTLS
+        assert watchdog_differences(dut, baseline["watchdog"]) == []
     finally:
         install_factory(station, {}, "test-watchdog-override", remove=list(OVERRIDE_FILES))
     for path in OVERRIDE_FILES:
@@ -223,8 +183,7 @@ def test_watchdog_reset(station, command, undo):
     old = boot_id(dut)
     provoked = provoke(dut, command)
     try:
-        started = wait_for_new_boot(station, old, RUNTIME_WATCHDOG_S + BOOT_TO_KERNEL_S + station.cfg.get(
-            "boot_timeout", 300))
+        started = wait_for_new_boot(station, old, RUNTIME_WATCHDOG_S + BOOT_TO_KERNEL_S + boot_timeout(station))
     except AssertionError:
         dut.run(undo, check=False)
         raise
@@ -241,8 +200,7 @@ def test_kernel_panic_reset(station):
     dut = station.dut
     old = boot_id(dut)
     provoked = provoke(dut, "echo c > /proc/sysrq-trigger")
-    started = wait_for_new_boot(station, old, KERNEL_PANIC_TIMEOUT_S + BOOT_TO_KERNEL_S + station.cfg.get(
-        "boot_timeout", 300))
+    started = wait_for_new_boot(station, old, KERNEL_PANIC_TIMEOUT_S + BOOT_TO_KERNEL_S + boot_timeout(station))
     elapsed = started - provoked
     assert KERNEL_PANIC_TIMEOUT_S <= elapsed <= KERNEL_PANIC_TIMEOUT_S + BOOT_TO_KERNEL_S, \
         f"Kernel of the next boot started {elapsed:.0f} s after the crash"
@@ -265,7 +223,7 @@ def test_hung_critical_service_reset(station):
         first = (HEALTH_FAILURES_TO_REBOOT - 1) * HEALTH_PROBE_INTERVAL_S
         last = HEALTH_FAILURES_TO_REBOOT * HEALTH_PROBE_INTERVAL_S + HEALTH_PROBE_TIMEOUT_S
         started = wait_for_new_boot(station, old, last + ORDERLY_SHUTDOWN_S + BOOT_TO_KERNEL_S +
-                                    station.cfg.get("boot_timeout", 300))
+                                    boot_timeout(station))
     except AssertionError:
         dut.run(f"kill -CONT {quote(pid)}", check=False)
         raise
@@ -290,5 +248,64 @@ def test_power_cycle_reset_reason(station):
     dut = station.dut
     old = boot_id(dut)
     power_cycle(station.cfg)
-    wait_for_new_boot(station, old, station.cfg.get("boot_timeout", 300))
+    wait_for_new_boot(station, old, boot_timeout(station))
     assert reset_reason(dut) == "power-on"
+
+
+# --- destructive: an update that breaks a Critical service is not committed ------------------------------------
+
+def boot_slot(dut):
+    return dut.run("fw_printenv mender_boot_part upgrade_available").split()
+
+
+@pytest.mark.destructive
+def test_update_breaking_a_critical_service_is_rolled_back(station):
+    """A Core OS update whose rootfs breaks a Critical service is not committed: the target returns to the
+    previous slot and the core API reports the previous Core OS (spec #157 Seam 1, #162).
+
+    Needs a dedicated staging artifact (station config `watchdog_broken_core_os_artifact` or
+    --broken-core-os-artifact); testcases.md describes how to build it.
+    """
+    source = station.cfg.get("watchdog_broken_core_os_artifact")
+    if not source:
+        pytest.skip("Set watchdog_broken_core_os_artifact (or --broken-core-os-artifact) to a staging Core OS "
+                    "artifact with a new version and a broken Critical service (see testcases.md)")
+    source = Path(source).expanduser().resolve()
+    assert source.is_file(), f"Core OS artifact not found: {source}"
+    tool = shutil.which(station.cfg.get("mender_artifact_binary", "mender-artifact"))
+    assert tool, "Install mender-artifact on the pytest runner"
+    dut = station.dut
+    api = CoreAPI(station)
+    # Install, boot into the new slot, up to COMMIT_DEADLINE_S of commit gating (or the Health monitor's and
+    # start limit's reboots until the boot count runs out), then the rollback boot.
+    api.timeout = max(api.timeout, COMMIT_DEADLINE_S + 4 * boot_timeout(station) + 900)
+    api.wait_ready()
+    previous = api.current("/software/core-os")
+    broken = core_version(source)
+    assert broken["version"] != previous["version"], "The broken artifact must have a new version"
+    slot = boot_slot(dut)
+    assert slot[1] == "upgrade_available=0", slot
+    old = boot_id(dut)
+    # Re-sign a local copy for this station; keep the supplied artifact unchanged. Not in tmp_path: the TC's
+    # /tmp is too small for a Core OS artifact (see test_core_api_server.core_os_work).
+    work = Path(station.cfg.get("core_os_work_dir") or source.parent).expanduser() / (
+        "yocto-watchdog-" + uuid.uuid4().hex)
+    work.mkdir(parents=True)
+    remote = "/data/watchdog-rollback-" + uuid.uuid4().hex
+    try:
+        signed = work / "broken-core.mender"
+        shutil.copyfile(source, signed)
+        sign_artifact(tool, signed, station.cfg, "core-os")
+        keys = signing_material(station.cfg)
+        if keys:
+            artifact_command([tool, "validate", "-k", keys / "ci4rail-artifact-pub.pem", signed])
+        dut.run(f"mkdir -p {remote}")
+        dut.put(signed, remote + "/core.mender")
+        api.deploy_rejected("/software/core-os", remote + "/core.mender", broken)
+    finally:
+        dut.run(f"rm -rf {quote(remote)}", check=False)
+        shutil.rmtree(work, ignore_errors=True)
+    assert boot_id(dut) != old, "The target never booted the update"
+    assert boot_slot(dut) == slot, "Target did not return to the previous slot"
+    assert api.current("/software/core-os") == previous
+    wait_healthy(dut, HEALTH_PROBE_INTERVAL_S + HEALTH_PROBE_TIMEOUT_S + 30)

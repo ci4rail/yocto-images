@@ -22,6 +22,9 @@ def pytest_addoption(parser):
     parser.addoption("--results", default="results", help="Directory for station logs")
     parser.addoption("--core-os-artifact", help="Staging CoreOS .mender with a newer version for "
                      "test_core_api_updates, overrides core_api_core_os_artifact")
+    parser.addoption("--broken-core-os-artifact", help="Staging CoreOS .mender with a newer version and a broken "
+                     "Critical service for test_update_breaking_a_critical_service_is_rolled_back, overrides "
+                     "watchdog_broken_core_os_artifact")
 
 
 def pytest_configure(config):
@@ -51,6 +54,8 @@ def station(request):
         cfg["image_file"] = request.config.getoption("--image")
     if request.config.getoption("--core-os-artifact"):
         cfg["core_api_core_os_artifact"] = request.config.getoption("--core-os-artifact")
+    if request.config.getoption("--broken-core-os-artifact"):
+        cfg["watchdog_broken_core_os_artifact"] = request.config.getoption("--broken-core-os-artifact")
     s = Station(cfg, request.config.getoption("--results"), target_logins=target_logins())
     with prepare(s, skip_flash=request.config.getoption("--skip-flash")):
         from yocto_tests.ota import provision_factory

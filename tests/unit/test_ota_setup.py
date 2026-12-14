@@ -32,8 +32,8 @@ def test_factory_provisioning_reboots_without_service_restart(tmp_path, monkeypa
 
     def run(command, **kwargs):
         commands.append(command)
-        if command == "cat /proc/sys/kernel/random/boot_id":
-            return next(boot_ids)
+        if command.startswith("cat /proc/sys/kernel/random/boot_id"):
+            return next(boot_ids) + ("\n5.0" if "/proc/uptime" in command else "")
         return ""
 
     dut = SimpleNamespace(run=run, put=lambda src, dest: uploads.append((src.name, dest)))

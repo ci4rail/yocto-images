@@ -150,17 +150,35 @@ def install_factory(s, files, version, remove=()):
     reboot(s, "Target did not reboot to activate the factory layer")
 
 
-def reboot(s, message="Target did not reboot"):
+def boot_id(dut):
+    return dut.run("cat /proc/sys/kernel/random/boot_id").strip()
+
+
+def boot_timeout(s):
+    """How long the station allows the target to boot (station config `boot_timeout`)."""
+    return s.cfg.get("boot_timeout", 300)
+
+
+def wait_for_new_boot(s, old_boot, timeout, message=None):
+    """Wait until the target answers with another boot ID.
+
+    Returns the host's monotonic time at which the new boot's kernel started (first answer minus uptime).
+    """
     dut = s.dut
-    boot = dut.run("cat /proc/sys/kernel/random/boot_id").strip()
-    dut.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &")
-    deadline = time.monotonic() + s.cfg.get("boot_timeout", 300)
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        time.sleep(3)
         try:
-            current = dut.run("cat /proc/sys/kernel/random/boot_id", timeout=10).strip()
+            output = dut.run("cat /proc/sys/kernel/random/boot_id /proc/uptime", timeout=10).split()
         except (OSError, RuntimeError, TimeoutError, paramiko.SSHException):
+            time.sleep(2)
             continue
-        if current != boot:
-            return
-    raise AssertionError(message)
+        if output[0] != old_boot:
+            return time.monotonic() - float(output[1])
+        time.sleep(2)
+    raise AssertionError(message or f"Target did not come back with a new boot within {timeout} s")
+
+
+def reboot(s, message="Target did not reboot"):
+    boot = boot_id(s.dut)
+    s.dut.run("nohup sh -c 'sleep 2; systemctl reboot' >/dev/null 2>&1 </dev/null &")
+    wait_for_new_boot(s, boot, boot_timeout(s), message)

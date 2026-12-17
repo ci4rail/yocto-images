@@ -61,8 +61,17 @@ def reset_reason(dut):
     assert dut.run(INVENTORY).strip() == f"reset_reason={reason}", "Mender inventory disagrees with " + RESULT
     logged = [line for line in dut.run("journalctl -b -t ci4rail-reset-reason --no-pager -o cat").splitlines()
               if line.startswith("Reset reason:")]
-    assert len(logged) == 1 and logged[0].startswith(f"Reset reason: {reason} ("), logged
+    if logged or journal_covers_boot(dut):
+        assert len(logged) == 1 and logged[0].startswith(f"Reset reason: {reason} ("), logged
     return reason
+
+
+def journal_covers_boot(dut):
+    """Whether the journal still holds the start of this boot: on a long-running boot the size limit (100 MB)
+    vacuums the oldest entries, the Reset reason line among them."""
+    booted = int(dut.run("awk '/^btime/ {print $2}' /proc/stat"))
+    first = dut.run("journalctl -b -q --no-pager -o short-unix | head -n 1", check=False).split(".", 1)[0]
+    return first.isdigit() and int(first) <= booted + 60
 
 
 def wait_healthy(dut, timeout):
